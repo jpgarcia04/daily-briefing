@@ -60,7 +60,7 @@ export function systemPrompt(profile, topics, context = {}) {
   }
 
   const matches = context.matches?.length
-    ? `\nEstos partidos ya salen en el noticiero con su resultado o su fecha:\n${context.matches.map((m) => `- ${m}`).join('\n')}\nLas crónicas y previas de esos partidos puntúan 3 o menos, salvo que aporten algo nuevo (lesión, sanción, récord, polémica).\n`
+    ? `\nEstos partidos ya salen en el noticiero con su resultado o su fecha:\n${context.matches.map((m) => `- ${m}`).join('\n')}\nDe las crónicas y previas de cada uno de esos partidos quédate como mucho con UNA: la que más aporte (datos y estadísticas, declaraciones, análisis, lesiones, polémica) y no se limite a repetir el marcador o la fecha. Las demás de ese partido, same_as hacia ella.\n`
     : '';
 
   return `Eres el editor del noticiero personal de ${who}. Valoras noticias según SUS intereses, no según su importancia general.

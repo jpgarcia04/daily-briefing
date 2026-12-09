@@ -71,3 +71,9 @@ test('matches skip the AI: recent result and next week only', () => {
   assert.equal(matches.length, 2);
   assert.equal(candidates.length, 0);
 });
+
+test('a match between two followed teams shows once', () => {
+  const nextMatch = () => item({ topic: 'football', url: '', key: 'football-data:42:next', publishedAt: new Date(now + 3 * 86_400_000), extra: { kind: 'next' } });
+  const { matches } = prefilter([nextMatch(), nextMatch()], profile, { now });
+  assert.equal(matches.length, 1);
+});

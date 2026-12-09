@@ -8,12 +8,15 @@ topics:                       # order here = order of sections in the message
   football:
     label: Fútbol
     emoji: ⚽
-    max_items: 5
+    max_items: 6
     threshold: 6              # minimum final score (1-10) to be included
     interest: >
-      FC Barcelona primero: fichajes, lesiones, previas y crónicas de sus partidos.
-      Después el Málaga CF: previas y resultados. Nada de otros equipos salvo que
-      afecte a estos dos.
+      FC Barcelona primero: fichajes y lesiones; estadísticas y datos del equipo y
+      de sus jugadores; lo que dicen el club, el entrenador y los jugadores
+      (comunicados, ruedas de prensa); análisis de medios importantes (Mundo
+      Deportivo, SPORT, AS, Marca, El País, The Athletic). Después el Málaga CF:
+      previas, resultados y noticias importantes del club. Nada de otros equipos
+      salvo que afecte a estos dos.
     always_tags: [fichaje, lesion]   # pass even under the threshold...
     always_max: 2                    # ...but at most this many per day
     detail: none                     # the headline says it all

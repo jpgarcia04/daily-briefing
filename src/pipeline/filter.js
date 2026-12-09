@@ -123,6 +123,8 @@ export function prefilter(items, profile, { now = Date.now(), alreadySent = new 
   const matches = [];
   /** @type {Item[]} */
   const news = [];
+  // A match between two followed teams comes from both team sources.
+  const matchKeys = new Set();
 
   for (const item of items) {
     const key = item.key || item.url;
@@ -131,6 +133,8 @@ export function prefilter(items, profile, { now = Date.now(), alreadySent = new 
     if (!topic) continue;
 
     if (item.extra?.kind === 'next' || item.extra?.kind === 'last') {
+      if (matchKeys.has(key)) continue;
+      matchKeys.add(key);
       const hoursFromNow = item.publishedAt ? (item.publishedAt.getTime() - now) / HOUR : NaN;
       if (item.extra.kind === 'last' && hoursFromNow >= -36) matches.push(item);
       if (item.extra.kind === 'next' && hoursFromNow <= 7 * 24) matches.push(item);
