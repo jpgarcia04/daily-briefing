@@ -168,7 +168,7 @@ test('summary topics ask for summary_es and get a longer excerpt', () => {
 test('matches already shown are given to the model as context', () => {
   const system = systemPrompt(profile, new Set(['football']), { matches: ['Resultado: Barça 2-1 Man City · Champions League'] });
   assert.match(system, /- Resultado: Barça 2-1 Man City/);
-  assert.match(system, /crónicas y previas de esos partidos puntúan 3 o menos/);
+  assert.match(system, /quédate como mucho con UNA: la que más aporte/);
   assert.doesNotMatch(systemPrompt(profile, new Set(['football'])), /ya salen en el noticiero/);
 });
 

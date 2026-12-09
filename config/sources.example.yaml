@@ -88,6 +88,12 @@ sources:
     query: Barça (fichaje OR lesión OR lesionado)
     when: 1d
 
+  - id: gnews-barca-club         # statements, press conferences, stats
+    type: google_news
+    topic: football
+    query: Barça ("rueda de prensa" OR comunicado OR estadísticas OR datos OR declaraciones)
+    when: 1d
+
   - id: gnews-malaga
     type: google_news
     topic: football
