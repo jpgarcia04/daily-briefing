@@ -26,6 +26,14 @@ test('googleNewsUrl encodes query, window and locale', () => {
   assert.equal(url.searchParams.get('ceid'), 'ES:es');
 });
 
+test('googleNewsUrl builds front-page and section feeds per edition', () => {
+  assert.equal(googleNewsUrl({ section: 'top', lang: 'es', country: 'ES' }), 'https://news.google.com/rss?hl=es&gl=ES&ceid=ES%3Aes');
+  assert.equal(
+    googleNewsUrl({ section: 'WORLD', lang: 'en', country: 'US' }),
+    'https://news.google.com/rss/headlines/section/topic/WORLD?hl=en&gl=US&ceid=US%3Aen',
+  );
+});
+
 test('stripPublisher only removes a matching suffix', () => {
   assert.equal(stripPublisher('Gana el Barça - SPORT', 'SPORT'), 'Gana el Barça');
   assert.equal(stripPublisher('Gana el Barça - SPORT', 'AS'), 'Gana el Barça - SPORT');

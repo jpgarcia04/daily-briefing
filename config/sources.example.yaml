@@ -3,7 +3,7 @@
 # Common fields: id (unique), type, topic, enabled (default true), official (default false),
 # name (outlet shown in the message when the feed does not say it; defaults to the hostname)
 # Time windows (since_days, window_hours, when) must stay below the state retention
-# (30 days), or old items would come back once they are pruned from the state.
+# (45 days, src/state.js), or old items would come back once they are pruned from the state.
 #
 # Check them all from GitHub Actions: Actions -> "Comprobar fuentes" -> Run workflow.
 
@@ -174,15 +174,56 @@ sources:
     repo: frederik-h/acer-wmi-battery
     since_days: 30
 
-  # ---------- Politics (threshold 9/10) ----------
+  # ---------- Extras: the most talked-about news of the day ----------
+  # Google News front pages list every outlet covering a story: Alfred counts
+  # them as "fuentes", the best signal of what the world is talking about.
+  - id: gnews-portada-es
+    name: Google News
+    type: google_news
+    topic: extras
+    section: top
+
+  - id: gnews-mundo-es
+    name: Google News
+    type: google_news
+    topic: extras
+    section: WORLD
+
+  - id: gnews-world-us
+    name: Google News
+    type: google_news
+    topic: extras
+    section: WORLD
+    lang: en
+    country: US
+
+  - id: bbc-world
+    name: BBC News
+    type: rss
+    topic: extras
+    url: https://feeds.bbci.co.uk/news/world/rss.xml
+
+  - id: bbc-mundo                # Spanish, strong on Latin America (Mexico included)
+    name: BBC Mundo
+    type: rss
+    topic: extras
+    url: https://feeds.bbci.co.uk/mundo/rss.xml
+
+  - id: elpais-internacional
+    name: El País
+    type: rss
+    topic: extras
+    url: https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/internacional/portada
+
+  # Spanish politics competes here too: it only gets in if it is among the biggest stories.
   - id: gnews-politica-espana
     type: google_news
-    topic: politics
+    topic: extras
     query: Gobierno OR Congreso OR "Sánchez" OR Feijóo
     when: 1d
 
   - id: elpais-espana
     name: El País
     type: rss
-    topic: politics
+    topic: extras
     url: https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/espana/portada

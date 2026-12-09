@@ -10,6 +10,7 @@ topics:                       # order here = order of sections in the message
     emoji: ⚽
     max_items: 6
     threshold: 6              # minimum final score (1-10) to be included
+    prefilter_cap: 50         # lots of Barça news: let the AI see more of them
     interest: >
       FC Barcelona primero: fichajes y lesiones; estadísticas y datos del equipo y
       de sus jugadores; lo que dicen el club, el entrenador y los jugadores
@@ -19,14 +20,17 @@ topics:                       # order here = order of sections in the message
       salvo que afecte a estos dos.
     always_tags: [fichaje, lesion]   # pass even under the threshold...
     always_max: 2                    # ...but at most this many per day
-    detail: none                     # the headline says it all
+    detail: summary
+    summary_words: 20                # one short sentence: the headline mostly says it all
 
   ai:
     label: IA
     emoji: 🤖
     max_items: 3
     threshold: 7
-    detail: summary           # 1-2 sentences: what it is and why it matters to me
+    detail: summary           # what it is, what changes and why it matters to me
+    summary_words: 70
+    read_article: true        # open the page when the feed has little text (robots.txt allowing)
     interest: >
       Solo lanzamientos de modelos, herramientas de IA que un estudiante de
       desarrollo de aplicaciones pueda usar, o cambios grandes del sector.
@@ -38,7 +42,9 @@ topics:                       # order here = order of sections in the message
     max_items: 3
     threshold: 7
     max_age_hours: 72
-    detail: reason            # one line: why it affects my laptop
+    detail: summary           # what happened and why it affects my laptop
+    summary_words: 35
+    read_article: true
     interest: >
       Solo si afecta a un Acer Nitro V15 ANV15-51 con RTX 4050 y Windows 11, o a
       Coolant (app propia que controla ventiladores y perfiles por la interfaz WMI
@@ -50,21 +56,33 @@ topics:                       # order here = order of sections in the message
     max_items: 3
     threshold: 7
     detail: summary
+    summary_words: 70
+    read_article: true
     interest: >
       Herramientas nuevas, lanzamientos importantes (Node.js, Java, JavaScript,
       GitHub) y recomendaciones de gente con criterio.
 
-  politics:
-    label: Política
-    emoji: 🏛️
-    max_items: 1
-    threshold: 9
-    prefilter_cap: 15
+  extras:
+    label: Extras
+    emoji: 🌍
+    max_items: 5
+    threshold: 6
+    max_age_hours: 30
+    prefilter_cap: 50
     detail: summary
-    interest: Solo lo muy relevante en España o en el mundo.
+    summary_words: 40
+    read_article: true
+    interest: >
+      Lo más importante y más comentado del mundo hoy o ayer, o lo que está a
+      punto de pasar (elecciones, cumbres, decisiones de gobiernos, conflictos,
+      catástrofes, grandes acontecimientos): lo que abriría cualquier periódico
+      internacional. La política de España solo si está entre lo más sonado del
+      día. Cuantos más medios lo cuentan, más importa. No: sucesos locales,
+      famosos, deportes ni tecnología (tienen su sección), ni artículos de opinión.
 
 llm:
-  briefing: [gemini-flash, gemini-flash-lite, groq]   # tried in order
+  briefing: [gemini-flash, gemini-flash-lite, groq]   # scoring, tried in order
+  write: [gemini-flash, gemini-flash-lite, groq]      # long summaries of the chosen items
   providers:
     gemini-flash:
       api: gemini
@@ -79,4 +97,5 @@ llm:
       model: openai/gpt-oss-120b
       reasoning_effort: low
       max_items_per_call: 20    # Groq free tier: 8K tokens per minute
+      max_chars_per_call: 10000
       gap_seconds: 30

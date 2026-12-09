@@ -3,6 +3,7 @@ import { collectAll } from './collect.js';
 import { prefilter } from './pipeline/filter.js';
 import { scoreCandidates } from './pipeline/score.js';
 import { selectSections } from './pipeline/select.js';
+import { writeSummaries } from './pipeline/write.js';
 import { composeBriefing } from './pipeline/compose.js';
 
 /** @typedef {import('./config.js').Profile} Profile */
@@ -20,6 +21,8 @@ import { composeBriefing } from './pipeline/compose.js';
  * @property {number} selected
  * @property {string | null} model
  * @property {string[]} llmErrors
+ * @property {{ items: number, written: number, pagesRead: number, blocked: number, models: string[] }} summaries
+ *   Second pass: summaries rewritten from the full text of the chosen items.
  * @property {number} messages
  */
 
@@ -50,6 +53,10 @@ export async function runBriefing({ profile, sources, env = process.env, fetchIm
   });
   const aiUsed = scored.model !== null;
   const sections = selectSections(scored.items, matches, profile, { aiUsed });
+  // If no model could score today, a second call would most likely fail too.
+  const written = aiUsed
+    ? await writeSummaries(sections, profile, profile.llm.write ?? profile.llm.briefing, { env, fetchImpl, sleepImpl })
+    : { items: 0, written: 0, pagesRead: 0, blocked: 0, models: [], errors: [] };
 
   const noAiReason = !aiUsed && candidates.length > 0 ? 'no respondió ningún modelo' : null;
   const messages = composeBriefing(sections, {
@@ -62,7 +69,7 @@ export async function runBriefing({ profile, sources, env = process.env, fetchIm
 
   const selected = sections.flatMap((s) => [
     ...s.matches.filter((m) => m.extra?.kind !== 'next').map((m) => m.key || m.url),
-    ...s.items.map((i) => i.key),
+    ...s.items.flatMap((i) => i.memberKeys ?? [i.key]),
   ]);
   return {
     messages,
@@ -76,7 +83,14 @@ export async function runBriefing({ profile, sources, env = process.env, fetchIm
       matches: matches.length,
       selected: sections.reduce((n, s) => n + s.items.length + s.matches.length, 0),
       model: scored.model,
-      llmErrors: scored.errors,
+      llmErrors: [...scored.errors, ...written.errors.map((e) => `resúmenes: ${e}`)],
+      summaries: {
+        items: written.items,
+        written: written.written,
+        pagesRead: written.pagesRead,
+        blocked: written.blocked,
+        models: written.models,
+      },
       messages: messages.length,
     },
   };

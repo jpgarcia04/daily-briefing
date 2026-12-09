@@ -5,7 +5,8 @@
 
 /**
  * A news item after grouping: one representative plus how many outlets tell the same story.
- * @typedef {Item & { sources: number, objective: number, key: string }} Candidate
+ * `memberKeys` holds the keys of every item in the group, so none of them comes back tomorrow.
+ * @typedef {Item & { sources: number, objective: number, key: string, memberKeys: string[] }} Candidate
  */
 
 const HOUR = 3_600_000;
@@ -55,11 +56,14 @@ export function canonicalUrl(url) {
 }
 
 /** @param {Item} item */
-const isGoogleNews = (item) => item.url.includes('news.google.com/');
+export const isGoogleNews = (item) => item.url.includes('news.google.com/');
 
-/** Prefer official, direct (non Google News) links and items with a summary. @param {Item} item */
-const representativeScore = (item) =>
-  (item.official ? 4 : 0) + (isGoogleNews(item) ? 0 : 2) + (item.summary ? 1 : 0);
+/**
+ * Prefer official, direct (non Google News) links and items with text to summarise.
+ * @param {Item} item
+ */
+export const representativeScore = (item) =>
+  (item.official ? 4 : 0) + (isGoogleNews(item) ? 0 : 2) + (item.summary ? 1 : 0) + (item.content ? 1 : 0);
 
 /**
  * Groups items that tell the same story (same URL, or titles sharing >= `similarity`
@@ -152,13 +156,16 @@ export function prefilter(items, profile, { now = Date.now(), alreadySent = new 
   /** @type {Candidate[]} */
   const grouped = groupDuplicates(news).map(({ items: group }) => {
     const best = [...group].sort((a, b) => representativeScore(b) - representativeScore(a))[0];
-    const outlets = new Set(group.map((i) => i.publisher || i.sourceId)).size;
+    // A Google News front-page story lists the outlets covering it: that counts too.
+    const related = Math.max(0, ...group.map((i) => Number(i.extra?.related ?? 0)));
+    const outlets = Math.max(new Set(group.map((i) => i.publisher || i.sourceId)).size, related);
     const official = group.some((i) => i.official);
     const maxAge = profile.topics[best.topic].max_age_hours;
     const merged = { ...best, official };
     return {
       ...merged,
       key: best.key || best.url,
+      memberKeys: [...new Set(group.map((i) => i.key || i.url))],
       sources: outlets,
       objective: objectiveScore(merged, outlets, now, maxAge),
     };

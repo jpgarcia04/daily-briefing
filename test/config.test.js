@@ -30,3 +30,19 @@ test('rejects unknown types, bad URLs and unknown fields with the path', () => {
     /Invalid sources config/,
   );
 });
+
+test('google_news takes a query or a section, never both or neither', () => {
+  const [top] = parseSources('sources:\n  - {id: a, type: google_news, topic: t, section: top}');
+  assert.equal(top.section, 'top');
+  assert.throws(() => parseSources('sources:\n  - {id: a, type: google_news, topic: t}'), /either query or section/);
+  assert.throws(() => parseSources('sources:\n  - {id: a, type: google_news, topic: t, query: q, section: WORLD}'), /either query or section/);
+  assert.throws(() => parseSources('sources:\n  - {id: a, type: google_news, topic: t, section: GOSSIP}'), /section/);
+});
+
+test('the example profile is valid and covers every topic of the example catalogue', async () => {
+  const { loadProfile, checkTopics } = await import('../src/config.js');
+  const profile = await loadProfile('config/profile.example.yaml');
+  checkTopics(profile, await loadSources('config/sources.example.yaml'));
+  assert.equal(profile.topics.ai.summary_words, 70);
+  for (const name of profile.llm.write ?? []) assert.ok(profile.llm.providers[name]);
+});

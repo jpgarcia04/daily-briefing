@@ -19,12 +19,19 @@ const GoogleNewsSource = z
   .object({
     ...base,
     type: z.literal('google_news'),
-    query: z.string().min(1),
+    query: z.string().min(1).optional(),
+    // Instead of a search: the front page or one Google News section.
+    section: z
+      .enum(['top', 'WORLD', 'NATION', 'BUSINESS', 'TECHNOLOGY', 'ENTERTAINMENT', 'SPORTS', 'SCIENCE', 'HEALTH'])
+      .optional(),
     lang: z.string().default('es'),
     country: z.string().default('ES'),
     when: z.string().regex(/^\d+[hd]$/).optional(),
   })
-  .strict();
+  .strict()
+  .refine((s) => Boolean(s.query) !== Boolean(s.section), {
+    message: 'google_news needs either query or section (not both)',
+  });
 
 const FootballSource = z
   .object({
@@ -130,10 +137,12 @@ const Topic = z
     threshold: z.number().min(1).max(10),
     interest: z.string().min(1),
     max_age_hours: z.number().positive().default(26),
-    prefilter_cap: z.number().int().positive().default(25),
+    prefilter_cap: z.number().int().positive().default(40),
     always_tags: z.array(z.string()).default([]),
     always_max: z.number().int().nonnegative().default(2),
     detail: z.enum(['none', 'reason', 'summary']).default('reason'), // line under each headline
+    summary_words: z.number().int().min(10).max(120).default(40), // longest summary, in words
+    read_article: z.boolean().default(false), // open the article page when the feed has no text
   })
   .strict();
 
@@ -141,7 +150,8 @@ const Provider = z
   .object({
     api: z.enum(['gemini', 'groq']),
     model: z.string().min(1),
-    max_items_per_call: z.number().int().positive().default(150),
+    max_items_per_call: z.number().int().positive().default(250),
+    max_chars_per_call: z.number().int().positive().default(60_000), // article text per summary call
     gap_seconds: z.number().nonnegative().default(0),
     timeout_seconds: z.number().positive().default(120),
     max_tokens: z.number().int().positive().default(16384),
@@ -158,15 +168,18 @@ const ProfileFile = z
     llm: z
       .object({
         briefing: z.array(z.string()).min(1),
+        write: z.array(z.string()).min(1).optional(), // summaries of the chosen items; defaults to `briefing`
         providers: z.record(z.string(), Provider),
       })
       .strict()
       .superRefine((llm, ctx) => {
-        llm.briefing.forEach((name, i) => {
-          if (!llm.providers[name]) {
-            ctx.addIssue({ code: 'custom', message: `unknown provider "${name}"`, path: ['briefing', i] });
-          }
-        });
+        for (const chain of /** @type {const} */ (['briefing', 'write'])) {
+          (llm[chain] ?? []).forEach((name, i) => {
+            if (!llm.providers[name]) {
+              ctx.addIssue({ code: 'custom', message: `unknown provider "${name}"`, path: [chain, i] });
+            }
+          });
+        }
       }),
   })
   .strict();

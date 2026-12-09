@@ -66,3 +66,22 @@ test('a single item is still returned as a list', () => {
 test('rejects documents that are not feeds', () => {
   assert.throws(() => parseFeed('<html><body>nope</body></html>'), /Not an RSS or Atom feed/);
 });
+
+test('keeps the full article text apart from the short summary', () => {
+  const article = 'Párrafo del artículo completo con detalles. '.repeat(30);
+  const xml = `<rss><channel><item><title>T</title><link>https://x.test/full</link>
+    <description><![CDATA[<p>Entradilla &#8220;corta&#8221;</p>]]></description>
+    <content:encoded><![CDATA[<p>${article}</p><script>no()</script>]]></content:encoded>
+  </item><item><title>Solo entradilla</title><link>https://x.test/short</link><description>Breve</description></item></channel></rss>`;
+  const [full, short] = parseFeed(xml);
+  assert.equal(full.summary, 'Entradilla “corta”');
+  assert.equal(full.content, article.trim());
+  assert.equal(short.content, undefined);
+});
+
+test('counts the outlets of a Google News front-page story', () => {
+  const xml = `<rss><channel><item><title>Cumbre - Medio</title><link>https://news.google.com/rss/articles/a</link>
+    <description><![CDATA[<ol><li><a href="#">Cumbre</a> <font>El País</font></li><li><a href="#">Summit</a> <font>BBC</font></li><li><a href="#">Cumbre</a> <font>ABC</font></li></ol>]]></description>
+  </item></channel></rss>`;
+  assert.equal(parseFeed(xml)[0].related, 3);
+});

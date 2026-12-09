@@ -14,7 +14,8 @@ import { fetchFootball } from './football.js';
  * @property {string} title
  * @property {string} url
  * @property {Date | null} publishedAt
- * @property {string} summary
+ * @property {string} summary Short plain text (up to 500 characters).
+ * @property {string} [content] Longer plain text when the source gives it (full article, release notes).
  * @property {string} [publisher]
  * @property {string} [key] Stable id for de-duplication; defaults to `url` (empty for matches).
  * @property {Record<string, unknown>} [extra] Type-specific data (HN points, match score...).

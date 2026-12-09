@@ -47,6 +47,7 @@ export async function fetchGithubReleases(source, ctx = {}) {
         url: r.html_url,
         publishedAt: r.published_at ? new Date(r.published_at) : null,
         summary: (r.body ?? '').replace(/\s+/g, ' ').trim().slice(0, 500),
+        content: (r.body ?? '').replace(/\s+/g, ' ').trim().slice(0, 4000) || undefined,
         publisher: source.repo,
         extra: { prerelease: Boolean(r.prerelease) },
       };

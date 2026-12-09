@@ -21,6 +21,7 @@ export async function fetchRss(source, ctx = {}) {
     url: entry.url,
     publishedAt: entry.publishedAt,
     summary: entry.summary,
+    content: entry.content,
     publisher: entry.sourceName,
   }));
 }
