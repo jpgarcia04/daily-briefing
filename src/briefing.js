@@ -60,7 +60,10 @@ export async function runBriefing({ profile, sources, env = process.env, fetchIm
     noAiReason,
   });
 
-  const selected = sections.flatMap((s) => [...s.matches.map((m) => m.key || m.url), ...s.items.map((i) => i.key)]);
+  const selected = sections.flatMap((s) => [
+    ...s.matches.filter((m) => m.extra?.kind !== 'next').map((m) => m.key || m.url),
+    ...s.items.map((i) => i.key),
+  ]);
   return {
     messages,
     sentKeys: selected,

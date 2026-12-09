@@ -1,0 +1,79 @@
+name: Noticiero
+
+on:
+  schedule:
+    # 13:00 Madrid is 12:00 UTC in winter and 11:00 UTC in summer. Running at
+    # both hours means one always lands after 13:00 local; the script sends on
+    # the first run past that time and skips the rest of the day.
+    # Minute 7 avoids the top-of-the-hour rush, when Actions delays crons most.
+    - cron: '7 11,12 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'preview = te lo manda sin guardar nada · daily = cuenta como el noticiero de hoy'
+        type: choice
+        options: [preview, daily]
+        default: preview
+
+permissions:
+  contents: write # only for the monthly public status file (keeps the cron alive)
+
+concurrency:
+  group: alfred-data # never two runs writing the state at once
+  cancel-in-progress: false
+
+jobs:
+  briefing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Check out the private data repo
+        uses: actions/checkout@v6
+        with:
+          repository: jpgarcia04/alfred-data
+          ssh-key: ${{ secrets.ALFRED_DATA_KEY }}
+          path: data
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+
+      - name: Build and send the briefing
+        run: >-
+          node scripts/briefing.js
+          --profile data/config/profile.yaml
+          --sources data/config/sources.yaml
+          --state data/state/sent.json
+          --status status/alfred.json
+          --mode ${{ github.event_name == 'schedule' && 'scheduled' || inputs.mode }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          FOOTBALL_DATA_TOKEN: ${{ secrets.FOOTBALL_DATA_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Save the state in the data repo
+        working-directory: data
+        run: |
+          if git diff --quiet; then echo "State unchanged."; exit 0; fi
+          git config user.name "alfred-bot"
+          git config user.email "alfred-bot@users.noreply.github.com"
+          git commit -qam "State $(date -u +%F)"
+          git pull -q --rebase   # in case the config was edited meanwhile
+          git push -q
+
+      - name: Commit the public status file when it was refreshed
+        run: |
+          git add status/alfred.json 2>/dev/null || true
+          if git diff --cached --quiet; then echo "Status unchanged."; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qm "chore: refresh Alfred status"
+          git pull -q --rebase
+          git push -q

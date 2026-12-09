@@ -16,13 +16,22 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
+      # Run by hand: check the real sources. On a PR: the example catalogue
+      # (PRs never get the data repo key).
+      - name: Check out the private data repo
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@v6
+        with:
+          repository: jpgarcia04/alfred-data
+          ssh-key: ${{ secrets.ALFRED_DATA_KEY }}
+          path: data
       - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
       - name: Check every source
-        run: node scripts/check-sources.js config/sources.example.yaml
+        run: node scripts/check-sources.js ${{ github.event_name == 'workflow_dispatch' && 'data/config/sources.yaml' || 'config/sources.example.yaml' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
           FOOTBALL_DATA_TOKEN: ${{ secrets.FOOTBALL_DATA_TOKEN }}
