@@ -1,6 +1,8 @@
 # Source catalogue. Adding a source = adding a block here.
 # Code is only needed when a new `type` appears (see src/sources/index.js).
 # Common fields: id (unique), type, topic, enabled (default true), official (default false)
+# Time windows (since_days, window_hours, when) must stay below the state retention
+# (30 days), or old items would come back once they are pruned from the state.
 #
 # Check them all from GitHub Actions: Actions -> "Comprobar fuentes" -> Run workflow.
 
@@ -53,6 +55,11 @@ sources:
     topic: dev
     min_points: 300
     window_hours: 24
+
+  - id: node-releases
+    type: github_releases
+    topic: dev
+    repo: nodejs/node
 
   - id: github-changelog
     type: rss
@@ -137,10 +144,11 @@ sources:
     path: drivers/platform/x86/acer-wmi.c
     since_days: 30
 
-  - id: linuwu-sense-releases
-    type: github_releases
+  - id: linuwu-sense-commits      # the repo publishes no GitHub releases
+    type: github_commits
     topic: laptop
     repo: PXDiv/Div-Linuwu-Sense
+    since_days: 30
 
   - id: acer-wmi-battery-commits
     type: github_commits
