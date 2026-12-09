@@ -7,6 +7,7 @@ const id = z.string().regex(/^[a-z0-9][a-z0-9-]*$/, 'use lowercase letters, digi
 
 const base = {
   id,
+  name: z.string().min(1).optional(), // shown as the outlet when the feed gives none
   topic: z.string().min(1),
   enabled: z.boolean().default(true),
   official: z.boolean().default(false),
@@ -132,6 +133,7 @@ const Topic = z
     prefilter_cap: z.number().int().positive().default(25),
     always_tags: z.array(z.string()).default([]),
     always_max: z.number().int().nonnegative().default(2),
+    detail: z.enum(['none', 'reason', 'summary']).default('reason'), // line under each headline
   })
   .strict();
 

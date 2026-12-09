@@ -17,6 +17,15 @@ import { fetchSource, NotImplementedError } from './sources/index.js';
 
 const CONCURRENCY = 6;
 
+/** @param {string} url */
+function hostname(url) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '') || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** @param {unknown} error */
 export function errorMessage(error) {
   if (!(error instanceof Error)) return String(error);
@@ -37,7 +46,9 @@ export function collectAll(sources, ctx = {}) {
     async (source) => {
       const start = performance.now();
       try {
-        const items = await fetchSource(source, ctx);
+        const items = (await fetchSource(source, ctx)).map((item) =>
+          item.publisher ? item : { ...item, publisher: source.name ?? hostname(item.url) },
+        );
         return {
           source,
           status: items.length > 0 ? 'ok' : 'empty',

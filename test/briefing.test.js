@@ -11,7 +11,7 @@ const rss = (items) =>
 
 const sources = parseSources(`
 sources:
-  - { id: lab, type: rss, topic: ai, url: "https://lab.test/feed", official: true }
+  - { id: lab, type: rss, topic: ai, url: "https://lab.test/feed", official: true, name: The Lab }
   - { id: broken, type: rss, topic: ai, url: "https://broken.test/feed" }
 `);
 
@@ -53,7 +53,7 @@ test('end to end: collects, filters, scores in one call and composes', async () 
   assert.equal(llmCalls.length, 1);
   assert.equal(batchSize(llmCalls[0]), 2); // old news filtered before the AI
   assert.equal(messages.length, 1);
-  assert.match(messages[0], /<a href="https:\/\/lab\.test\/x">El laboratorio lanza Model X<\/a>/);
+  assert.match(messages[0], /<a href="https:\/\/lab\.test\/x">El laboratorio lanza Model X<\/a> <i>\(The Lab\)<\/i>/);
   assert.doesNotMatch(messages[0], /CFO/);
   assert.match(messages[0], /Fuentes con problemas:<\/b> broken/);
   assert.deepEqual(sentKeys, ['https://lab.test/x']);

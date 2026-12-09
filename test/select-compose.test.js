@@ -89,3 +89,16 @@ test('visibleLength ignores tags and counts entities as one character', () => {
   assert.equal(visibleLength('<a href="https://very.long/url">Hola &amp; adiós</a>'), 'Hola & adiós'.length);
   assert.equal(escapeHtml('<b>&'), '&lt;b&gt;&amp;');
 });
+
+test('the line under each headline follows the topic detail setting', () => {
+  const base = { aiUsed: true };
+  const withDetail = (detail) => ({ ...profile, topics: { ai: { ...profile.topics.ai, detail } } });
+  const entry = scored({ topic: 'ai', score: 9, titleEs: 'T', reason: 'Motivo', summaryEs: 'Resumen claro.' });
+  const render = (detail) => composeBriefing(selectSections([entry], [], withDetail(detail), base), { now: NOW, timeZone: 'Europe/Madrid' })[0];
+  assert.match(render('summary'), /<\/a> <i>\(.+\)<\/i>\n   Resumen claro\./);
+  assert.match(render('reason'), /\n   ↳ Motivo/);
+  assert.doesNotMatch(render('none'), /Motivo|Resumen/);
+  // summary topic without a summary falls back to the reason
+  const noSummary = scored({ topic: 'ai', score: 9, reason: 'Motivo', summaryEs: '' });
+  assert.match(composeBriefing(selectSections([noSummary], [], withDetail('summary'), base), { now: NOW, timeZone: 'Europe/Madrid' })[0], /↳ Motivo/);
+});

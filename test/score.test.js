@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { scoreCandidates, parseReply, bonus, systemPrompt, userPrompt } from '../src/pipeline/score.js';
+import { scoreCandidates, parseReply, bonus, systemPrompt, userPrompt, representativeOf, applyReply } from '../src/pipeline/score.js';
 import { profile, candidate, fakeLlm, batchSize } from './helpers/fixtures.js';
 
 const env = { GEMINI_API_KEY: 'g', GROQ_API_KEY: 'q' };
@@ -13,7 +13,7 @@ test('prompt includes only the topics in the batch and compact signals', () => {
   const system = systemPrompt(profile, new Set(['ai']));
   assert.match(system, /Solo lanzamientos/);
   assert.doesNotMatch(system, /Barça/);
-  const line = JSON.parse(userPrompt([c]).split('\n')[1]);
+  const line = JSON.parse(userPrompt([c], profile).split('\n')[1]);
   assert.deepEqual(line, { id: 0, tema: 'ai', titular: 'Big launch', medio: c.publisher, fuentes: 3, oficial: true, puntos_hn: 512 });
 });
 
@@ -81,7 +81,7 @@ test('if every provider fails the candidates come back unscored', async () => {
 
 test('no candidates means no AI call', async () => {
   const result = await scoreCandidates([], profile, ['primary'], { env });
-  assert.deepEqual(result, { items: [], model: null, errors: [] });
+  assert.deepEqual(result, { items: [], model: null, errors: [], merged: 0 });
 });
 
 test('low scores may come without title or reason: the original title is kept', async () => {
@@ -90,4 +90,90 @@ test('low scores may come without title or reason: the original title is kept', 
   const result = await scoreCandidates(items, profile, ['primary'], { env, fetchImpl: impl });
   assert.equal(result.items[0].titleEs, 'Original');
   assert.equal(result.items[0].score, 3);
+});
+
+// ---------- same story, several headlines ----------
+
+test('same_as folds duplicates into the representative, which inherits outlets', async () => {
+  const items = [
+    candidate({ topic: 'football', title: 'El Barça gana al City' }),
+    candidate({ topic: 'football', title: 'Barça 2-1 City con goles de Fermín y Raphinha', sources: 2 }),
+    candidate({ topic: 'football', title: 'Las cábalas del Barça tras ganar al City' }),
+    candidate({ topic: 'ai', title: 'Otra cosa' }),
+  ];
+  const { impl } = fakeLlm({ items: [
+    { id: 0, score: 7, same_as: 1 },
+    { id: 1, score: 7, title_es: 'Barça 2-1 City' },
+    { id: 2, score: 6, same_as: 1 },
+    { id: 3, score: 2 },
+  ] });
+  const result = await scoreCandidates(items, profile, ['primary'], { env, fetchImpl: impl });
+  assert.equal(result.merged, 2);
+  const barca = result.items.find((i) => i.titleEs === 'Barça 2-1 City');
+  assert.equal(barca.sources, 4); // 1 + 2 + 1 outlets
+  assert.equal(barca.score, 8); // 7 + 1 for 3+ outlets
+  assert.equal(result.items.length, 2);
+});
+
+test('duplicates can cross topics (same launch in AI and Dev)', () => {
+  const batch = [candidate({ topic: 'ai', official: true }), candidate({ topic: 'dev' })];
+  const byId = parseReply({ items: [{ id: 0, score: 9, title_es: 'Lanzamiento' }, { id: 1, score: 8, same_as: 0 }] }, 2);
+  const scored = applyReply(batch, byId);
+  assert.equal(scored.length, 1);
+  assert.equal(scored[0].topic, 'ai');
+});
+
+test('broken same_as links and cycles never lose items', () => {
+  const byId = parseReply({ items: [
+    { id: 0, score: 5, same_as: 1 },
+    { id: 1, score: 5, same_as: 0 }, // cycle
+    { id: 2, score: 5, same_as: 2 }, // points to itself
+    { id: 3, score: 5, same_as: 99 }, // out of range
+  ] }, 4);
+  assert.equal(byId.get(2).same_as, null);
+  assert.equal(byId.get(3).same_as, null);
+  assert.equal(representativeOf(0, byId), 0);
+  assert.equal(representativeOf(1, byId), 1);
+});
+
+test('chains resolve to the final representative', () => {
+  const byId = parseReply({ items: [{ id: 0, score: 5, same_as: 1 }, { id: 1, score: 5, same_as: 2 }, { id: 2, score: 8 }] }, 3);
+  assert.equal(representativeOf(0, byId), 2);
+});
+
+// ---------- detail per topic ----------
+
+const detailed = parseProfileWithDetails();
+function parseProfileWithDetails() {
+  return {
+    ...profile,
+    topics: {
+      ...profile.topics,
+      ai: { ...profile.topics.ai, detail: 'summary' },
+      football: { ...profile.topics.football, detail: 'none' },
+    },
+  };
+}
+
+test('summary topics ask for summary_es and get a longer excerpt', () => {
+  const system = systemPrompt(detailed, new Set(['ai', 'football']));
+  assert.match(system, /summary_es \(solo temas ai\)/);
+  assert.doesNotMatch(system, /reason \(solo temas/); // no topic uses reason here
+  const long = 'x'.repeat(600);
+  const [, aiLine, footLine] = userPrompt([candidate({ topic: 'ai', summary: long }), candidate({ topic: 'football', summary: long })], detailed).split('\n');
+  assert.equal(JSON.parse(aiLine).resumen.length, 450);
+  assert.equal(JSON.parse(footLine).resumen.length, 200);
+});
+
+test('matches already shown are given to the model as context', () => {
+  const system = systemPrompt(profile, new Set(['football']), { matches: ['Resultado: Barça 2-1 Man City · Champions League'] });
+  assert.match(system, /- Resultado: Barça 2-1 Man City/);
+  assert.match(system, /crónicas y previas de esos partidos puntúan 3 o menos/);
+  assert.doesNotMatch(systemPrompt(profile, new Set(['football'])), /ya salen en el noticiero/);
+});
+
+test('summary_es is kept on scored items', async () => {
+  const { impl } = fakeLlm({ items: [{ id: 0, score: 8, title_es: 'T', summary_es: 'Qué es y para qué sirve.' }] });
+  const result = await scoreCandidates([candidate({ topic: 'ai' })], detailed, ['primary'], { env, fetchImpl: impl });
+  assert.equal(result.items[0].summaryEs, 'Qué es y para qué sirve.');
 });
