@@ -24,9 +24,12 @@ Workflows:
 1. Create a Telegram bot with [@BotFather](https://t.me/BotFather) and get your chat id.
 2. Create an empty private repo for the data and copy `config/*.example.yaml` there as
    `config/profile.yaml` and `config/sources.yaml`.
-3. Create a deploy key for it: `ssh-keygen -t ed25519 -C alfred-data -f alfred-data` (empty passphrase).
-   Add `alfred-data.pub` to the data repo as a deploy key **with write access**, and the private key
-   as the secret `ALFRED_DATA_KEY` here. Then delete both files.
+3. Give the workflows access to it, one of two ways:
+   - Deploy key (tied to the data repo, never expires): `ssh-keygen -t ed25519 -C alfred-data -f alfred-data`
+     (empty passphrase). Add `alfred-data.pub` to the data repo as a deploy key **with write access**,
+     and the private key as the secret `ALFRED_DATA_KEY` here. Then delete both files.
+   - Or, from the browser only: a fine-grained personal access token with access to the data repo
+     alone and *Contents: Read and write*, saved here as the secret `ALFRED_DATA_TOKEN`.
 4. Secrets here: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `GEMINI_API_KEY`, optionally `GROQ_API_KEY`
    and `FOOTBALL_DATA_TOKEN`.
 
