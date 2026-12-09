@@ -1,0 +1,25 @@
+name: Comprobar fuentes
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - config/sources*.yaml
+      - src/sources/**
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Check every source
+        run: node scripts/check-sources.js config/sources.example.yaml

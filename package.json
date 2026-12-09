@@ -9,6 +9,12 @@
   },
   "scripts": {
     "hello": "node scripts/hello.js",
+    "check-sources": "node scripts/check-sources.js",
     "test": "node --test"
+  },
+  "dependencies": {
+    "fast-xml-parser": "^5.12.1",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
   }
 }
