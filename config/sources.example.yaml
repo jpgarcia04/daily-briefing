@@ -83,10 +83,11 @@ sources:
     topic: football
     url: https://www.mundodeportivo.com/feed/rss/futbol
 
-  - id: sport-last-news
+  - id: sport-last-news          # answers HTTP 406 to bots; Google News already covers SPORT
     type: rss
     topic: football
     url: https://www.sport.es/es/rss/last-news/news.xml
+    enabled: false
 
   - id: football-espana
     type: rss
@@ -112,17 +113,21 @@ sources:
     url: https://www.nvidia.com/content/rss/geforce/news/index.php
     official: true
 
-  - id: gnews-nitro-v15
+  - id: gnews-acer-nitro         # empty most days is normal: it only matters when something happens
     type: google_news
     topic: laptop
-    query: '"Nitro V15" OR "ANV15-51"'
+    query: '"Acer Nitro" (BIOS OR driver OR update OR problem)'
+    lang: en
+    country: US
     when: 7d
 
-  - id: gnews-rtx-4050-driver
+  - id: gnews-rtx-4050
     type: google_news
     topic: laptop
-    query: '"RTX 4050" driver'
-    when: 2d
+    query: '"RTX 4050"'
+    lang: en
+    country: US
+    when: 7d
 
   - id: linux-acer-wmi           # changes to the WMI interface Coolant relies on
     type: github_commits
