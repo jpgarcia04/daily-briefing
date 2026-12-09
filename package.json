@@ -10,6 +10,7 @@
   "scripts": {
     "hello": "node scripts/hello.js",
     "check-sources": "node scripts/check-sources.js",
+    "briefing": "node scripts/briefing.js",
     "test": "node --test"
   },
   "dependencies": {

@@ -1,0 +1,73 @@
+// @ts-check
+import { collectAll } from './collect.js';
+import { prefilter } from './pipeline/filter.js';
+import { scoreCandidates } from './pipeline/score.js';
+import { selectSections } from './pipeline/select.js';
+import { composeBriefing } from './pipeline/compose.js';
+
+/** @typedef {import('./config.js').Profile} Profile */
+/** @typedef {import('./config.js').Source} Source */
+
+/**
+ * @typedef {object} BriefingStats
+ * Only counts and names: safe to print in public workflow logs.
+ * @property {number} sources
+ * @property {string[]} failedSources
+ * @property {number} collected
+ * @property {number} candidates
+ * @property {number} matches
+ * @property {number} selected
+ * @property {string | null} model
+ * @property {string[]} llmErrors
+ * @property {number} messages
+ */
+
+/**
+ * Runs the whole pipeline and returns the Telegram messages, without sending them.
+ *
+ * @param {object} params
+ * @param {Profile} params.profile
+ * @param {Source[]} params.sources
+ * @param {NodeJS.ProcessEnv} [params.env]
+ * @param {typeof fetch} [params.fetchImpl]
+ * @param {Date} [params.now]
+ * @param {Set<string>} [params.alreadySent] Keys already delivered (state, phase 4).
+ * @param {(ms: number) => Promise<void>} [params.sleepImpl]
+ * @returns {Promise<{ messages: string[], stats: BriefingStats, sentKeys: string[] }>}
+ */
+export async function runBriefing({ profile, sources, env = process.env, fetchImpl, now = new Date(), alreadySent, sleepImpl }) {
+  const results = await collectAll(sources, { env, fetchImpl });
+  const failed = results.filter((r) => r.status === 'fail');
+  const items = results.flatMap((r) => r.items);
+
+  const { candidates, matches } = prefilter(items, profile, { now: now.getTime(), alreadySent });
+  const scored = await scoreCandidates(candidates, profile, profile.llm.briefing, { env, fetchImpl, sleepImpl });
+  const aiUsed = scored.model !== null;
+  const sections = selectSections(scored.items, matches, profile, { aiUsed });
+
+  const noAiReason = !aiUsed && candidates.length > 0 ? 'no respondió ningún modelo' : null;
+  const messages = composeBriefing(sections, {
+    now,
+    timeZone: profile.timezone,
+    name: profile.name,
+    failedSources: failed.map((r) => r.source.id),
+    noAiReason,
+  });
+
+  const selected = sections.flatMap((s) => [...s.matches.map((m) => m.key || m.url), ...s.items.map((i) => i.key)]);
+  return {
+    messages,
+    sentKeys: selected,
+    stats: {
+      sources: results.length,
+      failedSources: failed.map((r) => `${r.source.id} (${r.error})`),
+      collected: items.length,
+      candidates: candidates.length,
+      matches: matches.length,
+      selected: sections.reduce((n, s) => n + s.items.length + s.matches.length, 0),
+      model: scored.model,
+      llmErrors: scored.errors,
+      messages: messages.length,
+    },
+  };
+}

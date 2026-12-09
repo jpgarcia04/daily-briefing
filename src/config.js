@@ -118,3 +118,96 @@ export function parseSources(yamlText) {
 export async function loadSources(path) {
   return parseSources(await readFile(path, 'utf8'));
 }
+
+// ---------------------------------------------------------------- profile
+
+const Topic = z
+  .object({
+    label: z.string().min(1),
+    emoji: z.string().default('•'),
+    max_items: z.number().int().positive(),
+    threshold: z.number().min(1).max(10),
+    interest: z.string().min(1),
+    max_age_hours: z.number().positive().default(26),
+    prefilter_cap: z.number().int().positive().default(25),
+    always_tags: z.array(z.string()).default([]),
+    always_max: z.number().int().nonnegative().default(2),
+  })
+  .strict();
+
+const Provider = z
+  .object({
+    api: z.enum(['gemini', 'groq']),
+    model: z.string().min(1),
+    max_items_per_call: z.number().int().positive().default(150),
+    gap_seconds: z.number().nonnegative().default(0),
+    timeout_seconds: z.number().positive().default(120),
+  })
+  .strict();
+
+const ProfileFile = z
+  .object({
+    name: z.string().default(''),
+    timezone: z.string().default('Europe/Madrid'),
+    briefing_time: z.string().regex(/^\d{2}:\d{2}$/).default('13:00'),
+    topics: z.record(z.string(), Topic).refine((t) => Object.keys(t).length > 0, 'at least one topic'),
+    llm: z
+      .object({
+        briefing: z.array(z.string()).min(1),
+        providers: z.record(z.string(), Provider),
+      })
+      .strict()
+      .superRefine((llm, ctx) => {
+        llm.briefing.forEach((name, i) => {
+          if (!llm.providers[name]) {
+            ctx.addIssue({ code: 'custom', message: `unknown provider "${name}"`, path: ['briefing', i] });
+          }
+        });
+      }),
+  })
+  .strict();
+
+/** @typedef {z.infer<typeof ProfileFile>} Profile */
+/** @typedef {z.infer<typeof Topic>} TopicConfig */
+/** @typedef {z.infer<typeof Provider>} ProviderConfig */
+
+/**
+ * @param {z.ZodError} error
+ * @param {string} what
+ */
+function configError(error, what) {
+  const details = error.issues
+    .map((issue) => `  - ${issue.path.join('.') || '(root)'}: ${issue.message}`)
+    .join('\n');
+  return new Error(`Invalid ${what}:\n${details}`);
+}
+
+/**
+ * @param {string} yamlText
+ * @returns {Profile}
+ */
+export function parseProfile(yamlText) {
+  const result = ProfileFile.safeParse(parseYaml(yamlText));
+  if (!result.success) throw configError(result.error, 'profile');
+  return result.data;
+}
+
+/**
+ * @param {string} path
+ * @returns {Promise<Profile>}
+ */
+export async function loadProfile(path) {
+  return parseProfile(await readFile(path, 'utf8'));
+}
+
+/**
+ * Every source topic must exist in the profile, or its items would be lost silently.
+ * @param {Profile} profile
+ * @param {Source[]} sources
+ */
+export function checkTopics(profile, sources) {
+  const unknown = [...new Set(sources.map((s) => s.topic))].filter((t) => !profile.topics[t]);
+  if (unknown.length > 0) {
+    throw new Error(`Sources use topics missing from the profile: ${unknown.join(', ')}`);
+  }
+}

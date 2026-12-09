@@ -1,32 +1,71 @@
-# Example profile. Your real profile lives in your private repo (see README).
-# Not read by any code yet: it is loaded and validated from phase 2 onwards.
-language: es-ES
+# Example profile. In production the real one lives in the private data repo.
+# Each topic name must match the `topic` of its sources in sources.yaml.
+name: JP
 timezone: Europe/Madrid
-briefing_time: "13:00"   # local time; the workflow handles UTC and DST
+briefing_time: "13:00"        # local time; used from phase 4 (cron)
 
-topics:
-  ai:
-    priority: high
-    max_items: 3
-    threshold: 7          # minimum AI score (1-10) to be included
-    interest: >
-      Only model launches, tools I can use, or big industry changes.
-
+topics:                       # order here = order of sections in the message
   football:
-    priority: high
+    label: Fútbol
+    emoji: ⚽
     max_items: 5
-    threshold: 6
-    teams:
-      - name: FC Barcelona
-        always: [next_match, last_result, transfers, injuries]
-      - name: Málaga CF
-        always: [next_match, last_result]
+    threshold: 6              # minimum final score (1-10) to be included
+    interest: >
+      FC Barcelona primero: fichajes, lesiones, previas y crónicas de sus partidos.
+      Después el Málaga CF: previas y resultados. Nada de otros equipos salvo que
+      afecte a estos dos.
+    always_tags: [fichaje, lesion]   # pass even under the threshold...
+    always_max: 2                    # ...but at most this many per day
+
+  ai:
+    label: IA
+    emoji: 🤖
+    max_items: 3
+    threshold: 7
+    interest: >
+      Solo lanzamientos de modelos, herramientas de IA que un estudiante de
+      desarrollo de aplicaciones pueda usar, o cambios grandes del sector.
+      No: rondas de financiación, demandas, acuerdos comerciales ni opinión.
+
+  laptop:
+    label: Tu portátil
+    emoji: 💻
+    max_items: 3
+    threshold: 7
+    max_age_hours: 72
+    interest: >
+      Solo si afecta a un Acer Nitro V15 ANV15-51 con RTX 4050 y Windows 11, o a
+      Coolant (app propia que controla ventiladores y perfiles por la interfaz WMI
+      de Acer): drivers de NVIDIA, BIOS de Acer, problemas conocidos, cambios en acer-wmi.
+
+  dev:
+    label: Desarrollo
+    emoji: 🛠️
+    max_items: 3
+    threshold: 7
+    interest: >
+      Herramientas nuevas, lanzamientos importantes (Node.js, Java, JavaScript,
+      GitHub) y recomendaciones de gente con criterio.
 
   politics:
-    priority: low
+    label: Política
+    emoji: 🏛️
     max_items: 1
     threshold: 9
-    interest: Only if it is really important.
+    prefilter_cap: 15
+    interest: Solo lo muy relevante en España o en el mundo.
 
 llm:
-  providers: [gemini, groq]   # tried in order
+  briefing: [gemini-flash, gemini-flash-lite, groq]   # tried in order
+  providers:
+    gemini-flash:
+      api: gemini
+      model: gemini-3.8-flash
+    gemini-flash-lite:
+      api: gemini
+      model: gemini-3.5-flash-lite
+    groq:
+      api: groq
+      model: openai/gpt-oss-120b
+      max_items_per_call: 20    # Groq free tier: 8K tokens per minute
+      gap_seconds: 30
