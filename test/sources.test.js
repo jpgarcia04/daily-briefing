@@ -37,7 +37,7 @@ test('fetchGoogleNews normalises items with publisher', async () => {
     xml('<item><title>Gana el Barça - SPORT</title><link>https://news.google.com/x</link><source url="https://sport.es">SPORT</source></item>'),
   );
   const source = { id: 'g', type: 'google_news', topic: 'football', official: false, query: 'Barça', lang: 'es', country: 'ES' };
-  const [item] = await fetchGoogleNews(source, { fetchImpl: impl });
+  const [item] = await fetchGoogleNews(source, { fetchImpl: impl, gapMs: 0 });
   assert.equal(item.title, 'Gana el Barça');
   assert.equal(item.publisher, 'SPORT');
   assert.equal(item.sourceId, 'g');
@@ -62,4 +62,19 @@ test('unimplemented types raise NotImplementedError', () => {
     () => fetchSource({ id: 'h', type: 'hackernews', topic: 'dev', min_points: 300 }),
     NotImplementedError,
   );
+});
+
+test('Google News requests run one at a time', async () => {
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const fetchImpl = async () => {
+    inFlight++;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    await new Promise((r) => setTimeout(r, 10));
+    inFlight--;
+    return new Response(xml('<item><title>A</title><link>https://x.test/a</link></item>'));
+  };
+  const source = { id: 'g', type: 'google_news', topic: 't', official: false, query: 'q', lang: 'es', country: 'ES' };
+  await Promise.all([1, 2, 3].map(() => fetchGoogleNews(source, { fetchImpl, gapMs: 0 })));
+  assert.equal(maxInFlight, 1);
 });

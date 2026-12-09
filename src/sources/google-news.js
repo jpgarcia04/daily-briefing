@@ -33,13 +33,36 @@ export function stripPublisher(title, publisher) {
   return title;
 }
 
+// Google News rate-limits bursts from one IP (HTTP 429), so its requests go
+// one at a time with a pause between them, whatever the global concurrency.
+const MIN_GAP_MS = 1_500;
+let queue = Promise.resolve();
+
+/**
+ * Runs `task` after every previously queued Google News request, spaced by `gapMs`.
+ * @template T
+ * @param {() => Promise<T>} task
+ * @param {number} gapMs
+ * @returns {Promise<T>}
+ */
+function serialized(task, gapMs) {
+  const run = queue.then(task);
+  queue = run
+    .catch(() => {})
+    .then(() => new Promise((resolve) => setTimeout(resolve, gapMs)));
+  return run;
+}
+
 /**
  * @param {GoogleNewsSource} source
- * @param {FetchContext} [ctx]
+ * @param {FetchContext & { gapMs?: number }} [ctx]
  * @returns {Promise<Item[]>}
  */
 export async function fetchGoogleNews(source, ctx = {}) {
-  const xml = await fetchText(googleNewsUrl(source), { fetchImpl: ctx.fetchImpl });
+  const xml = await serialized(
+    () => fetchText(googleNewsUrl(source), { fetchImpl: ctx.fetchImpl }),
+    ctx.gapMs ?? MIN_GAP_MS,
+  );
   return parseFeed(xml).map((entry) => ({
     sourceId: source.id,
     topic: source.topic,
