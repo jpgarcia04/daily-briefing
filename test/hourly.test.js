@@ -9,6 +9,9 @@ import { toPoolEntry, fromPoolEntry, poolForBriefing, worthPooling } from '../sr
 import { composeAlert } from '../src/pipeline/compose.js';
 import { NOW, profile, candidate } from './helpers/fixtures.js';
 
+/** A state that already ran once (the first check never alerts). */
+const warm = (extra = {}) => ({ ...emptyState(), seen: { [hashKey('https://old.test/1')]: NOW.toISOString() }, ...extra });
+
 // NOW is 13:00 in Madrid: outside the quiet hours.
 const env = { GEMINI_API_KEY: 'k' };
 const sources = parseSources('sources:\n  - { id: lab, type: rss, topic: ai, url: "https://lab.test/feed", name: The Lab }');
@@ -59,7 +62,7 @@ test('quiet hours work across midnight', () => {
 
 test('hourly: sends what is worth seeing now, with sound for a big launch, and pools the rest', async () => {
   const { fetchImpl, calls } = world();
-  const result = await runHourly({ profile: alertsProfile, sources, state: emptyState(), env, fetchImpl, now: NOW });
+  const result = await runHourly({ profile: alertsProfile, sources, state: warm(), env, fetchImpl, now: NOW });
   assert.equal(calls.length, 2); // scoring + summary of the alert
   assert.equal(result.messages.length, 1);
   assert.match(result.messages[0], /🔔 <b>Para ahora<\/b> · 13:00/);
@@ -73,24 +76,24 @@ test('hourly: sends what is worth seeing now, with sound for a big launch, and p
 
 test('hourly: a high score without a loud tag goes out silently', async () => {
   const { fetchImpl } = world({ tags: {} });
-  const result = await runHourly({ profile: alertsProfile, sources, state: emptyState(), env, fetchImpl, now: NOW });
+  const result = await runHourly({ profile: alertsProfile, sources, state: warm(), env, fetchImpl, now: NOW });
   assert.equal(result.messages.length, 1);
   assert.equal(result.silent, true);
 });
 
 test('hourly: quiet hours, the daily limit or old news keep everything for the briefing', async () => {
   const night = new Date('2026-12-09T23:30:00Z');
-  const r1 = await runHourly({ profile: alertsProfile, sources, state: emptyState(), env, fetchImpl: world({ items: [['Lab releases Model X', 'https://lab.test/x', -11]] }).fetchImpl, now: night });
+  const r1 = await runHourly({ profile: alertsProfile, sources, state: warm(), env, fetchImpl: world({ items: [['Lab releases Model X', 'https://lab.test/x', -11]] }).fetchImpl, now: night });
   assert.equal(r1.messages.length, 0);
   assert.equal(r1.stats.skipped, 'horas de silencio');
   assert.deepEqual(Object.keys(r1.pool), ['https://lab.test/x']);
 
-  const full = { ...emptyState(), alerts: { date: '2026-12-09', count: 10 } };
+  const full = warm({ alerts: { date: '2026-12-09', count: 10 } });
   const r2 = await runHourly({ profile: alertsProfile, sources, state: full, env, fetchImpl: world().fetchImpl, now: NOW });
   assert.equal(r2.messages.length, 0);
   assert.match(r2.stats.skipped, /límite diario/);
 
-  const r3 = await runHourly({ profile: alertsProfile, sources, state: emptyState(), env, fetchImpl: world({ items: [['Lab releases Model X', 'https://lab.test/x', 5]] }).fetchImpl, now: NOW });
+  const r3 = await runHourly({ profile: alertsProfile, sources, state: warm(), env, fetchImpl: world({ items: [['Lab releases Model X', 'https://lab.test/x', 5]] }).fetchImpl, now: NOW });
   assert.equal(r3.messages.length, 0);
   assert.deepEqual(Object.keys(r3.pool), ['https://lab.test/x']);
 });
@@ -145,4 +148,11 @@ test('alert message lists each item with its section emoji', () => {
   const item = { ...candidate({ topic: 'ai' }), titleEs: 'Titular', summaryEs: 'Resumen.', aiScore: 9, score: 9, reason: '', tags: [] };
   const [message] = composeAlert([{ name: 'ai', topic: { ...profile.topics.ai, detail: 'summary' }, matches: [], items: [item] }], { now: NOW, timeZone: 'Europe/Madrid' });
   assert.match(message, /^🔔 <b>Para ahora<\/b> · 13:00\n\n🤖 <a href="[^"]+">Titular<\/a> <i>\([^)]+\)<\/i>\n   Resumen\.$/);
+});
+
+test('hourly: the very first check only pools, it never sends a burst', async () => {
+  const result = await runHourly({ profile: alertsProfile, sources, state: emptyState(), env, fetchImpl: world().fetchImpl, now: NOW });
+  assert.equal(result.messages.length, 0);
+  assert.match(result.stats.skipped, /primera revisión/);
+  assert.ok('https://lab.test/x' in result.pool);
 });

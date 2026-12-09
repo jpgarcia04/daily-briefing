@@ -118,6 +118,9 @@ export async function runHourly({ profile, sources, state, env = process.env, fe
   /** @type {Scored[]} */
   let chosen = [];
   if (!alerts.enabled) result.stats.skipped = 'avisos desactivados';
+  // The very first check reads everything from the last hours at once: keep it for the
+  // briefing instead of sending a burst of alerts.
+  else if (Object.keys(state.seen).length === 0) result.stats.skipped = 'primera revisión: solo guarda';
   else if (worthNow.length === 0) result.stats.skipped = 'nada para ahora';
   else if (isQuiet(now, profile.timezone, alerts.quiet_hours)) result.stats.skipped = 'horas de silencio';
   else if (sentToday >= alerts.max_per_day) result.stats.skipped = `límite diario (${alerts.max_per_day})`;
