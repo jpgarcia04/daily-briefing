@@ -7,18 +7,18 @@ import { parseFeed } from './feed.js';
 /** @typedef {import('./index.js').FetchContext} FetchContext */
 
 /**
- * Builds a Google News search RSS URL. Unofficial and undocumented, so it may break.
+ * Builds a Google News RSS URL: a search, the front page (`section: top`) or a
+ * section such as WORLD. Unofficial and undocumented, so it may break.
  * @param {GoogleNewsSource} source
  */
 export function googleNewsUrl(source) {
+  const edition = { hl: source.lang, gl: source.country, ceid: `${source.country}:${source.lang}` };
+  if (source.section === 'top') return `https://news.google.com/rss?${new URLSearchParams(edition)}`;
+  if (source.section) {
+    return `https://news.google.com/rss/headlines/section/topic/${source.section}?${new URLSearchParams(edition)}`;
+  }
   const q = source.when ? `${source.query} when:${source.when}` : source.query;
-  const params = new URLSearchParams({
-    q,
-    hl: source.lang,
-    gl: source.country,
-    ceid: `${source.country}:${source.lang}`,
-  });
-  return `https://news.google.com/rss/search?${params}`;
+  return `https://news.google.com/rss/search?${new URLSearchParams({ q, ...edition })}`;
 }
 
 /**
@@ -35,7 +35,7 @@ export function stripPublisher(title, publisher) {
 
 // Google News rate-limits bursts from one IP (HTTP 429), so its requests go
 // one at a time with a pause between them, whatever the global concurrency.
-const MIN_GAP_MS = 1_500;
+const MIN_GAP_MS = 3_000;
 let queue = Promise.resolve();
 
 /**
@@ -55,12 +55,12 @@ function serialized(task, gapMs) {
 
 /**
  * @param {GoogleNewsSource} source
- * @param {FetchContext & { gapMs?: number }} [ctx]
+ * @param {FetchContext & { gapMs?: number, retryDelayMs?: number }} [ctx]
  * @returns {Promise<Item[]>}
  */
 export async function fetchGoogleNews(source, ctx = {}) {
   const xml = await serialized(
-    () => fetchText(googleNewsUrl(source), { fetchImpl: ctx.fetchImpl }),
+    () => fetchText(googleNewsUrl(source), { fetchImpl: ctx.fetchImpl, retries: 2, retryDelayMs: ctx.retryDelayMs ?? 10_000 }),
     ctx.gapMs ?? MIN_GAP_MS,
   );
   return parseFeed(xml).map((entry) => ({
@@ -72,5 +72,6 @@ export async function fetchGoogleNews(source, ctx = {}) {
     publishedAt: entry.publishedAt,
     summary: '',
     publisher: entry.sourceName,
+    ...(entry.related ? { extra: { related: entry.related } } : {}),
   }));
 }

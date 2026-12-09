@@ -22,7 +22,8 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         uses: actions/checkout@v6
         with:
-          repository: jpgarcia04/alfred-data
+          # Defaults to <owner>/alfred-data; set the repository variable ALFRED_DATA_REPO to change it.
+          repository: ${{ vars.ALFRED_DATA_REPO || format('{0}/alfred-data', github.repository_owner) }}
           # Either a deploy key (ALFRED_DATA_KEY) or a fine-grained token limited to
           # alfred-data with Contents read/write (ALFRED_DATA_TOKEN). The key wins if both exist.
           ssh-key: ${{ secrets.ALFRED_DATA_KEY }}

@@ -1,4 +1,5 @@
 // @ts-check
+import { visibleLength } from './lib/html.js';
 
 const API_BASE = 'https://api.telegram.org';
 const MAX_MESSAGE_LENGTH = 4096;
@@ -35,8 +36,10 @@ export function readTelegramConfig(env = process.env) {
  */
 export async function sendMessage({ token, chatId, text, parseMode, fetchImpl = fetch }) {
   if (!text) throw new Error('Message text is empty');
-  if (text.length > MAX_MESSAGE_LENGTH) {
-    throw new Error(`Message is ${text.length} characters; Telegram allows ${MAX_MESSAGE_LENGTH}`);
+  // Telegram counts the text after parsing entities: tags and long link URLs do not count.
+  const length = parseMode === 'HTML' ? visibleLength(text) : text.length;
+  if (length > MAX_MESSAGE_LENGTH) {
+    throw new Error(`Message is ${length} characters; Telegram allows ${MAX_MESSAGE_LENGTH}`);
   }
 
   const body = { chat_id: chatId, text, disable_web_page_preview: true };

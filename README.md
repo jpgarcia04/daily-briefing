@@ -1,50 +1,178 @@
 # daily-briefing
 
-Alfred, a serverless Telegram news butler that runs on GitHub Actions.
+**Alfred** es un mayordomo de noticias para Telegram que funciona sin servidor: corre en GitHub Actions,
+lee tus fuentes (RSS, Google News, Hacker News, GitHub, resultados de fútbol), una IA gratuita elige lo que
+te interesa según tu perfil y te manda un noticiero al día con un resumen de cada noticia.
 
-> Work in progress. Full README coming in a later phase.
+Así se ve (ejemplo inventado):
 
-## How it runs
+```
+🎩 Buenas tardes, Alex. Tu noticiero del miércoles 9 de diciembre.
 
-- **This repo (public)**: the engine, example config and the workflows. Actions minutes are free here.
-- **A private data repo** (`alfred-data`): the real profile and sources, and the state (what was already sent).
-  It has no workflows; the workflows here check it out with a deploy key. Logs only print counts.
+⚽ Fútbol
+• Resultado: Athletic 2-0 Betis · LaLiga
+• Nico Williams, baja tres semanas por una lesión muscular (AS)
+   Se pierde los próximos cuatro partidos de liga.
 
-Workflows:
+🤖 IA
+• Google lanza Gemini 4 con contexto de 2 millones de tokens (Google)
+   Nuevo modelo multimodal disponible en AI Studio desde hoy. Para un desarrollador...
+```
 
-| Workflow | When | What |
+## Cómo funciona
+
+1. **Recoge** unas 3.000 noticias de todas las fuentes del catálogo.
+2. **Filtra sin IA**: quita lo viejo, lo ya enviado y las duplicadas, y deja unas 40 candidatas por tema.
+3. **Puntúa con IA** (una llamada): de 1 a 10 según tu interés en cada tema, y agrupa las que cuentan la misma historia.
+4. **Resume con IA** (otra llamada) solo las elegidas, con el texto completo del artículo cuando lo hay
+   (del RSS o de la página, si su `robots.txt` lo permite).
+5. **Compone** el mensaje con una plantilla fija y lo manda por Telegram.
+
+Si la IA falla, el noticiero sale igual, ordenado solo por señales objetivas, y lo avisa.
+
+### Dos repos: el motor y tus datos
+
+- **Este repo (público)**: el código, una configuración de ejemplo y los workflows. En un repo público,
+  los minutos de GitHub Actions son gratis e ilimitados.
+- **Un repo privado de datos** (por defecto `<tu-usuario>/alfred-data`): tu perfil, tus fuentes y el estado
+  (lo que ya se envió). No tiene workflows: los de aquí lo abren con un token o una deploy key.
+
+Los logs de Actions de un repo público los puede ver cualquiera, así que Alfred solo escribe números en ellos
+(cuántas fuentes, cuántas noticias, qué modelo), nunca titulares ni mensajes.
+
+### Workflows
+
+| Workflow | Cuándo | Qué hace |
 |---|---|---|
-| Noticiero | daily (13:00 Madrid) and by hand | builds and sends the briefing; by hand, `preview` does not touch the state |
-| Comprobar fuentes | by hand and on PRs touching sources | checks every source responds |
-| Hola de Alfred | by hand | sends a test "hola" |
-| CI | push and PRs | `npm test` |
+| Noticiero | cada día a las 13:00 (Madrid) y a mano | arma y manda el noticiero. A mano: `preview` no apunta nada; `daily` cuenta como el de hoy |
+| Comprobar fuentes | a mano, y en los PR que tocan fuentes | prueba que cada fuente responde |
+| Hola de Alfred | a mano | manda un "hola" de prueba |
+| CI | push y PR | `npm test` |
 
-## Setup
+## Úsalo tú
 
-1. Create a Telegram bot with [@BotFather](https://t.me/BotFather) and get your chat id.
-2. Create an empty private repo for the data and copy `config/*.example.yaml` there as
-   `config/profile.yaml` and `config/sources.yaml`.
-3. Give the workflows access to it, one of two ways:
-   - Deploy key (tied to the data repo, never expires): `ssh-keygen -t ed25519 -C alfred-data -f alfred-data`
-     (empty passphrase). Add `alfred-data.pub` to the data repo as a deploy key **with write access**,
-     and the private key as the secret `ALFRED_DATA_KEY` here. Then delete both files.
-   - Or, from the browser only: a fine-grained personal access token with access to the data repo
-     alone and *Contents: Read and write*, saved here as the secret `ALFRED_DATA_TOKEN`.
-4. Secrets here: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `GEMINI_API_KEY`, optionally `GROQ_API_KEY`
-   and `FOOTBALL_DATA_TOKEN`.
+Clonar o hacer fork de este repo **no** te da las claves de nadie: los *secrets* de GitHub Actions no viajan
+con el código. Tampoco te llevas datos ajenos: los ejemplos de `config/` son genéricos y la configuración real
+de cada uno vive en su propio repo privado. Todo lo de abajo es gratis.
 
-Locally (Node 22+):
+### 1. Copia el repo
+
+Haz **fork** (o *Use this template*). En un fork, GitHub desactiva los workflows programados hasta que entras
+en la pestaña **Actions** y los activas.
+
+### 2. Crea tu bot de Telegram
+
+1. Habla con [@BotFather](https://t.me/BotFather), manda `/newbot` y sigue los pasos. Te da el **token** del bot.
+2. Escríbele cualquier cosa a tu bot nuevo.
+3. Abre `https://api.telegram.org/bot<TOKEN>/getUpdates` en el navegador y copia el número de `"chat":{"id": ...}`.
+   Ese es tu **chat id**.
+
+### 3. Saca las claves de las APIs
+
+| Servicio | Para qué | Dónde | ¿Obligatoria? |
+|---|---|---|---|
+| Gemini (Google AI Studio) | puntuar y resumir | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | sí |
+| Groq | IA de respaldo si Gemini falla | [console.groq.com/keys](https://console.groq.com/keys) | no |
+| football-data.org | resultados y próximos partidos (LaLiga y Champions en el plan gratis) | [football-data.org/client/register](https://www.football-data.org/client/register) | solo si usas fuentes `football` |
+
+Una suscripción a Gemini (la app) no sirve: la clave de la API se saca aparte en AI Studio, y es gratis.
+
+### 4. Crea tu repo privado de datos
+
+1. Crea un repo **privado** vacío llamado `alfred-data`. Si quieres otro nombre, crea en este repo la variable
+   `ALFRED_DATA_REPO` (Settings → Secrets and variables → Actions → *Variables*) con `usuario/nombre`.
+2. Copia ahí `config/profile.example.yaml` como `config/profile.yaml` y `config/sources.example.yaml` como
+   `config/sources.yaml`, y ajústalos a tus gustos (ver abajo). La carpeta `state/` la crea Alfred solo.
+
+### 5. Dale acceso a tu repo de datos
+
+Elige una de estas dos opciones:
+
+- **Token (todo desde el navegador).** Ve a GitHub → Settings → Developer settings → Personal access tokens →
+  *Fine-grained tokens* → *Generate new token*. En *Repository access* marca solo tu repo de datos, y en
+  *Repository permissions* pon *Contents: Read and write*. Guárdalo como el secret `ALFRED_DATA_TOKEN`.
+- **Deploy key (va pegada al repo de datos y no caduca).** Corre
+  `ssh-keygen -t ed25519 -C alfred-data -f alfred-data` sin contraseña. En el repo de datos, ve a Settings →
+  Deploy keys y añade `alfred-data.pub` **con permiso de escritura**. Guarda el contenido de `alfred-data`
+  (la privada, con sus líneas BEGIN y END) como el secret `ALFRED_DATA_KEY` de este repo. Luego borra los dos archivos.
+
+### 6. Pon los secrets en este repo
+
+En Settings → Secrets and variables → Actions → *New repository secret*:
+
+| Secret | Valor |
+|---|---|
+| `TELEGRAM_BOT_TOKEN` | token de @BotFather |
+| `TELEGRAM_CHAT_ID` | tu chat id |
+| `GEMINI_API_KEY` | clave de AI Studio |
+| `GROQ_API_KEY` | clave de Groq (opcional) |
+| `FOOTBALL_DATA_TOKEN` | clave de football-data.org (opcional) |
+| `ALFRED_DATA_TOKEN` o `ALFRED_DATA_KEY` | el acceso del paso 5 |
+
+### 7. Pruébalo
+
+En **Actions**: primero *Hola de Alfred* (te debe llegar un "hola"), luego *Comprobar fuentes* y por último
+*Noticiero* con `preview`. A partir de ahí sale solo cada día.
+
+## Personalízalo
+
+### Perfil (`config/profile.yaml`)
+
+Cada tema es una sección del mensaje, en el orden en que aparecen:
+
+| Campo | Qué hace | Por defecto |
+|---|---|---|
+| `label`, `emoji` | título de la sección | — |
+| `interest` | lo que te interesa y lo que no, en lenguaje normal. Es lo que lee la IA | — |
+| `threshold` | nota mínima (1-10) para entrar | — |
+| `max_items` | máximo de noticias en la sección | — |
+| `detail` | qué va debajo del titular: `summary`, `reason` (una línea de por qué te importa) o `none` | `reason` |
+| `summary_words` | largo máximo del resumen, en palabras | 40 |
+| `read_article` | abrir la página del artículo si el feed trae poco texto | `false` |
+| `max_age_hours` | antigüedad máxima de una noticia | 26 |
+| `prefilter_cap` | candidatas por tema que ve la IA | 40 |
+| `always_tags`, `always_max` | etiquetas que entran aunque no lleguen a la nota (p. ej. `fichaje`, `lesion`), con un máximo diario | `[]`, 2 |
+
+La hora va en `briefing_time`, pero el workflow solo se despierta a las horas de su `cron` (en UTC) en
+`.github/workflows/briefing.yml`: si cambias la hora, cambia también el cron.
+
+En `llm` se elige el orden de los modelos (`briefing` para puntuar y `write` para resumir). Si uno falla,
+se prueba el siguiente.
+
+### Fuentes (`config/sources.yaml`)
+
+Añadir una fuente es añadir un bloque. Cada una lleva `id`, `type` y `topic` (el tema del perfil):
+
+| `type` | Campos | Ejemplo |
+|---|---|---|
+| `rss` | `url` | blog oficial, periódico |
+| `google_news` | `query` (búsqueda) o `section` (`top`, `WORLD`, `TECHNOLOGY`...), `lang`, `country`, `when` | `query: '"Athletic Club"'` |
+| `hackernews` | `min_points`, `window_hours` | lo más votado del día |
+| `github_releases` | `repo` | `nodejs/node` |
+| `github_commits` | `repo`, `path`, `since_days` | repos sin releases |
+| `football` | `team` (o `team_id`), `competition` | resultados y próximo partido |
+
+Prueba tus fuentes con *Comprobar fuentes* antes de usarlas.
+
+## Límites y costes
+
+Todo funciona con planes gratuitos. Un noticiero diario usa 2 llamadas a Gemini, muy por debajo del límite
+diario del plan gratis, y unos pocos minutos de Actions, que en un repo público no cuentan. Google News no tiene
+API oficial: Alfred le pide los feeds de uno en uno y con pausas para no saturarlo.
+
+## Desarrollo
+
+Con Node 22 o superior:
 
 ```sh
+npm ci
 npm test
-node scripts/briefing.js --dry-run     # writes out/briefing.html, sends nothing
+node scripts/briefing.js --dry-run     # escribe out/briefing.html y no manda nada
 ```
 
-## Layout
-
 ```
-config/    example profile and sources
-src/       engine: sources, pipeline (filter, score, select, compose), LLM client, state
-scripts/   entry points run by the workflows
-test/      node:test unit tests
+config/    perfil y fuentes de ejemplo
+src/       motor: fuentes, pipeline (filtro, puntuación, selección, resúmenes, plantilla), cliente de IA, estado
+scripts/   lo que ejecutan los workflows
+test/      pruebas con node:test
 ```

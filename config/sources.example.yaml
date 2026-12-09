@@ -3,7 +3,7 @@
 # Common fields: id (unique), type, topic, enabled (default true), official (default false),
 # name (outlet shown in the message when the feed does not say it; defaults to the hostname)
 # Time windows (since_days, window_hours, when) must stay below the state retention
-# (30 days), or old items would come back once they are pruned from the state.
+# (45 days, src/state.js), or old items would come back once they are pruned from the state.
 #
 # Check them all from GitHub Actions: Actions -> "Comprobar fuentes" -> Run workflow.
 
@@ -50,6 +50,20 @@ sources:
     topic: ai
     url: https://www.xataka.com/feedburner.xml
 
+  # Direct links with text: when Google News also has the story, these win the group
+  # and give the AI an article to summarise instead of a bare headline.
+  - id: techcrunch-ai
+    name: TechCrunch
+    type: rss
+    topic: ai
+    url: https://techcrunch.com/category/artificial-intelligence/feed/
+
+  - id: theverge-ai
+    name: The Verge
+    type: rss
+    topic: ai
+    url: https://www.theverge.com/rss/ai-artificial-intelligence/index.xml
+
   # ---------- Dev ----------
   - id: simon-willison
     name: Simon Willison
@@ -75,43 +89,24 @@ sources:
     url: https://github.blog/changelog/feed/
     official: true
 
-  # ---------- Football ----------
-  - id: gnews-barca
+  - id: node-release-schedule    # github_commits example: watch a repo that publishes no releases
+    type: github_commits
+    topic: dev
+    repo: nodejs/Release
+    since_days: 30
+
+  # ---------- Football (example team: Athletic Club) ----------
+  - id: gnews-team
     type: google_news
     topic: football
-    query: '"FC Barcelona" OR Barça'
+    query: '"Athletic Club"'
     when: 1d
 
-  - id: gnews-barca-fichajes
+  - id: gnews-team-news          # signings, injuries, press conferences, stats
     type: google_news
     topic: football
-    query: Barça (fichaje OR lesión OR lesionado)
+    query: Athletic (fichaje OR lesión OR "rueda de prensa" OR estadísticas OR declaraciones)
     when: 1d
-
-  - id: gnews-barca-club         # statements, press conferences, stats
-    type: google_news
-    topic: football
-    query: Barça ("rueda de prensa" OR comunicado OR estadísticas OR datos OR declaraciones)
-    when: 1d
-
-  - id: gnews-malaga
-    type: google_news
-    topic: football
-    query: '"Málaga CF"'
-    when: 1d
-
-  - id: mundodeportivo-futbol
-    name: Mundo Deportivo
-    type: rss
-    topic: football
-    url: https://www.mundodeportivo.com/feed/rss/futbol
-
-  - id: sport-last-news          # answers HTTP 406 to bots; Google News already covers SPORT
-    name: SPORT
-    type: rss
-    topic: football
-    url: https://www.sport.es/es/rss/last-news/news.xml
-    enabled: false
 
   - id: football-espana
     name: Football España
@@ -119,70 +114,78 @@ sources:
     topic: football
     url: https://www.football-espana.net/feed
 
-  - id: barca-matches
+  - id: team-matches             # results and fixtures; needs FOOTBALL_DATA_TOKEN
     type: football
     topic: football
     provider: football-data
-    team: FC Barcelona            # looked up in LaLiga (competition: PD); or set team_id
+    team: Athletic Club           # looked up in LaLiga (competition: PD); or set team_id
 
-  - id: malaga-matches
-    type: football
-    topic: football
-    provider: football-data
-    team: Málaga CF
-
-  # ---------- Laptop (Acer Nitro V15 ANV15-51, RTX 4050, Coolant) ----------
+  # ---------- Hardware (example: a PC with an NVIDIA card) ----------
   - id: nvidia-geforce-news      # includes every Game Ready Driver post
     name: NVIDIA
     type: rss
-    topic: laptop
+    topic: hardware
     url: https://www.nvidia.com/content/rss/geforce/news/index.php
     official: true
 
-  - id: gnews-acer-nitro         # empty most days is normal: it only matters when something happens
+  - id: gnews-windows-issues     # empty most days is normal: it only matters when something happens
     type: google_news
-    topic: laptop
-    query: '"Acer Nitro" (BIOS OR driver OR update OR problem)'
+    topic: hardware
+    query: '"Windows 11" update (problem OR bug OR issue)'
     lang: en
     country: US
-    when: 7d
+    when: 3d
 
-  - id: gnews-rtx-4050
+  # ---------- Extras: the most talked-about news of the day ----------
+  # Google News front pages list every outlet covering a story: Alfred counts
+  # them as "fuentes", the best signal of what the world is talking about.
+  - id: gnews-portada-es
+    name: Google News
     type: google_news
-    topic: laptop
-    query: '"RTX 4050"'
+    topic: extras
+    section: top
+
+  - id: gnews-mundo-es
+    name: Google News
+    type: google_news
+    topic: extras
+    section: WORLD
+
+  - id: gnews-world-us
+    name: Google News
+    type: google_news
+    topic: extras
+    section: WORLD
     lang: en
     country: US
-    when: 7d
 
-  - id: linux-acer-wmi           # changes to the WMI interface Coolant relies on
-    type: github_commits
-    topic: laptop
-    repo: torvalds/linux
-    path: drivers/platform/x86/acer-wmi.c
-    since_days: 30
+  - id: bbc-world
+    name: BBC News
+    type: rss
+    topic: extras
+    url: https://feeds.bbci.co.uk/news/world/rss.xml
 
-  - id: linuwu-sense-commits      # the repo publishes no GitHub releases
-    type: github_commits
-    topic: laptop
-    repo: PXDiv/Div-Linuwu-Sense
-    since_days: 30
+  - id: bbc-mundo                # Spanish, strong on Latin America (Mexico included)
+    name: BBC Mundo
+    type: rss
+    topic: extras
+    url: https://feeds.bbci.co.uk/mundo/rss.xml
 
-  - id: acer-wmi-battery-commits
-    type: github_commits
-    topic: laptop
-    repo: frederik-h/acer-wmi-battery
-    since_days: 30
+  - id: elpais-internacional
+    name: El País
+    type: rss
+    topic: extras
+    url: https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/internacional/portada
 
-  # ---------- Politics (threshold 9/10) ----------
+  # Spanish politics competes here too: it only gets in if it is among the biggest stories.
   - id: gnews-politica-espana
     type: google_news
-    topic: politics
+    topic: extras
     query: Gobierno OR Congreso OR "Sánchez" OR Feijóo
     when: 1d
 
   - id: elpais-espana
     name: El País
     type: rss
-    topic: politics
+    topic: extras
     url: https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/espana/portada

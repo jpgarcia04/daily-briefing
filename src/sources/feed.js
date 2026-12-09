@@ -1,5 +1,10 @@
 // @ts-check
 import { XMLParser } from 'fast-xml-parser';
+import { stripHtml } from '../lib/html.js';
+
+/** Longest text kept per entry for the AI to summarise (full articles in some feeds). */
+export const CONTENT_MAX = 4000;
+const SUMMARY_MAX = 500;
 
 /**
  * @typedef {object} FeedEntry
@@ -7,6 +12,8 @@ import { XMLParser } from 'fast-xml-parser';
  * @property {string} url
  * @property {Date | null} publishedAt
  * @property {string} summary Plain text, trimmed.
+ * @property {string} [content] Longer plain text, when the feed carries the full article.
+ * @property {number} [related] Outlets listed in a Google News story cluster.
  * @property {string} [sourceName] Publisher name when the feed gives one (Google News does).
  */
 
@@ -28,14 +35,6 @@ function text(value) {
   return '';
 }
 
-/** @param {string} html */
-function stripHtml(html) {
-  return html
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
 /** @param {string} value */
 function parseDate(value) {
   if (!value) return null;
@@ -55,15 +54,39 @@ function atomLink(links) {
   return alternate?.['@_href'] ?? '';
 }
 
+/**
+ * Short summary (the description first) plus the longest text available, when it adds something.
+ * @param {string} shortHtml
+ * @param {string} longHtml
+ */
+function texts(shortHtml, longHtml) {
+  const short = stripHtml(shortHtml);
+  const long = stripHtml(longHtml);
+  const summary = (short || long).slice(0, SUMMARY_MAX);
+  const full = long.length > short.length ? long : short;
+  return { summary, content: full.length > summary.length ? full.slice(0, CONTENT_MAX) : undefined };
+}
+
+/**
+ * Google News top stories list the outlets covering the story as <li> items.
+ * @param {string} html
+ */
+function relatedCount(html) {
+  const n = (html.match(/<li\b/gi) ?? []).length;
+  return n >= 2 ? n : undefined;
+}
+
 /** @param {any} item @returns {FeedEntry} */
 function fromRssItem(item) {
   const link = Array.isArray(item.link) ? item.link[0] : item.link;
+  const description = text(item.description);
   return {
     title: stripHtml(text(item.title)),
     url: text(link) || text(item.guid),
     publishedAt: parseDate(text(item.pubDate) || text(item['dc:date'])),
-    summary: stripHtml(text(item.description) || text(item['content:encoded'])).slice(0, 500),
+    ...texts(description, text(item['content:encoded'])),
     sourceName: text(item.source) || undefined,
+    related: relatedCount(description),
   };
 }
 
@@ -73,7 +96,7 @@ function fromAtomEntry(entry) {
     title: stripHtml(text(entry.title)),
     url: atomLink(entry.link),
     publishedAt: parseDate(text(entry.published) || text(entry.updated)),
-    summary: stripHtml(text(entry.summary) || text(entry.content)).slice(0, 500),
+    ...texts(text(entry.summary), text(entry.content)),
   };
 }
 

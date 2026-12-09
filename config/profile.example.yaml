@@ -1,6 +1,6 @@
 # Example profile. In production the real one lives in the private data repo.
 # Each topic name must match the `topic` of its sources in sources.yaml.
-name: JP
+name: Alex
 timezone: Europe/Madrid
 briefing_time: "13:00"        # local time; used from phase 4 (cron)
 
@@ -8,41 +8,44 @@ topics:                       # order here = order of sections in the message
   football:
     label: Fútbol
     emoji: ⚽
-    max_items: 6
+    max_items: 5
     threshold: 6              # minimum final score (1-10) to be included
+    prefilter_cap: 50         # lots of football news: let the AI see more of them
     interest: >
-      FC Barcelona primero: fichajes y lesiones; estadísticas y datos del equipo y
-      de sus jugadores; lo que dicen el club, el entrenador y los jugadores
-      (comunicados, ruedas de prensa); análisis de medios importantes (Mundo
-      Deportivo, SPORT, AS, Marca, El País, The Athletic). Después el Málaga CF:
-      previas, resultados y noticias importantes del club. Nada de otros equipos
-      salvo que afecte a estos dos.
+      Athletic Club: fichajes y lesiones; estadísticas y datos del equipo y de sus
+      jugadores; lo que dicen el club, el entrenador y los jugadores (comunicados,
+      ruedas de prensa); análisis de medios importantes. Nada de otros equipos
+      salvo que afecte al Athletic.
     always_tags: [fichaje, lesion]   # pass even under the threshold...
     always_max: 2                    # ...but at most this many per day
-    detail: none                     # the headline says it all
+    detail: summary
+    summary_words: 20                # one short sentence: the headline mostly says it all
 
   ai:
     label: IA
     emoji: 🤖
     max_items: 3
     threshold: 7
-    detail: summary           # 1-2 sentences: what it is and why it matters to me
+    detail: summary           # what it is, what changes and why it matters to me
+    summary_words: 70
+    read_article: true        # open the page when the feed has little text (robots.txt allowing)
     interest: >
-      Solo lanzamientos de modelos, herramientas de IA que un estudiante de
-      desarrollo de aplicaciones pueda usar, o cambios grandes del sector.
+      Solo lanzamientos de modelos, herramientas de IA que un desarrollador
+      pueda usar, o cambios grandes del sector.
       No: rondas de financiación, demandas, acuerdos comerciales ni opinión.
 
-  laptop:
-    label: Tu portátil
+  hardware:
+    label: Tu equipo
     emoji: 💻
     max_items: 3
     threshold: 7
     max_age_hours: 72
-    detail: reason            # one line: why it affects my laptop
+    detail: summary           # what happened and why it affects my PC
+    summary_words: 35
+    read_article: true
     interest: >
-      Solo si afecta a un Acer Nitro V15 ANV15-51 con RTX 4050 y Windows 11, o a
-      Coolant (app propia que controla ventiladores y perfiles por la interfaz WMI
-      de Acer): drivers de NVIDIA, BIOS de Acer, problemas conocidos, cambios en acer-wmi.
+      Solo si afecta a un PC con gráfica NVIDIA y Windows 11: drivers nuevos de
+      NVIDIA, actualizaciones importantes de Windows y problemas conocidos.
 
   dev:
     label: Desarrollo
@@ -50,21 +53,34 @@ topics:                       # order here = order of sections in the message
     max_items: 3
     threshold: 7
     detail: summary
+    summary_words: 70
+    read_article: true
     interest: >
-      Herramientas nuevas, lanzamientos importantes (Node.js, Java, JavaScript,
-      GitHub) y recomendaciones de gente con criterio.
+      Herramientas nuevas, lanzamientos importantes de lo que uso (Node.js,
+      Python, GitHub) y recomendaciones de gente con criterio.
 
-  politics:
-    label: Política
-    emoji: 🏛️
-    max_items: 1
-    threshold: 9
-    prefilter_cap: 15
+  extras:
+    label: Extras
+    emoji: 🌍
+    max_items: 5
+    threshold: 6
+    max_age_hours: 30
+    prefilter_cap: 50
     detail: summary
-    interest: Solo lo muy relevante en España o en el mundo.
+    summary_words: 40
+    read_article: true
+    interest: >
+      Lo más importante y más comentado del mundo hoy o ayer, o lo que está a
+      punto de pasar (elecciones, cumbres, decisiones de gobiernos, conflictos,
+      catástrofes, grandes acontecimientos): lo que abriría cualquier periódico
+      internacional. La política de España solo si está entre lo más sonado del
+      día. Cuantos más medios lo cuentan, más importa. No: sucesos locales,
+      famosos, deportes ni tecnología (tienen su sección), ni artículos de opinión.
 
 llm:
-  briefing: [gemini-flash, gemini-flash-lite, groq]   # tried in order
+  # Tried in order. Flash-Lite goes first: Flash answers "high demand" (503) most days.
+  briefing: [gemini-flash-lite, gemini-flash, groq]   # scoring
+  write: [gemini-flash-lite, gemini-flash, groq]      # long summaries of the chosen items
   providers:
     gemini-flash:
       api: gemini
@@ -79,4 +95,5 @@ llm:
       model: openai/gpt-oss-120b
       reasoning_effort: low
       max_items_per_call: 20    # Groq free tier: 8K tokens per minute
+      max_chars_per_call: 10000
       gap_seconds: 30

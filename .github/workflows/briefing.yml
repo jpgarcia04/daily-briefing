@@ -32,7 +32,8 @@ jobs:
       - name: Check out the private data repo
         uses: actions/checkout@v6
         with:
-          repository: jpgarcia04/alfred-data
+          # Defaults to <owner>/alfred-data; set the repository variable ALFRED_DATA_REPO to change it.
+          repository: ${{ vars.ALFRED_DATA_REPO || format('{0}/alfred-data', github.repository_owner) }}
           # Either a deploy key (ALFRED_DATA_KEY) or a fine-grained token limited to
           # alfred-data with Contents read/write (ALFRED_DATA_TOKEN). The key wins if both exist.
           ssh-key: ${{ secrets.ALFRED_DATA_KEY }}
@@ -64,10 +65,11 @@ jobs:
       - name: Save the state in the data repo
         working-directory: data
         run: |
-          if git diff --quiet; then echo "State unchanged."; exit 0; fi
+          git add -A state
+          if git diff --cached --quiet; then echo "State unchanged."; exit 0; fi
           git config user.name "alfred-bot"
           git config user.email "alfred-bot@users.noreply.github.com"
-          git commit -qam "State $(date -u +%F)"
+          git commit -qm "State $(date -u +%F)"
           git pull -q --rebase   # in case the config was edited meanwhile
           git push -q
 

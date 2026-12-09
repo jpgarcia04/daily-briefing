@@ -55,6 +55,18 @@ export function extractJson(text, finishReason = '') {
         // fall through
       }
     }
+    // One broken entry (a stray quote, a missing comma) should not cost the other 150:
+    // our replies are lists of flat objects, so rescue every one that parses on its own.
+    const items = [];
+    for (const match of candidate.matchAll(/\{[^{}]*\}/g)) {
+      try {
+        const entry = JSON.parse(match[0]);
+        if (entry && typeof entry === 'object' && 'id' in entry) items.push(entry);
+      } catch {
+        // skip this entry
+      }
+    }
+    if (items.length > 0) return { items, salvaged: true };
     const why = [finishReason && `finish_reason: ${finishReason}`, `${text.length} chars`].filter(Boolean).join(', ');
     throw new LlmError(`Model reply is not valid JSON (${why})`);
   }

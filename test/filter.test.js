@@ -77,3 +77,16 @@ test('a match between two followed teams shows once', () => {
   const { matches } = prefilter([nextMatch(), nextMatch()], profile, { now });
   assert.equal(matches.length, 1);
 });
+
+test('a group remembers every member key, so none of them comes back tomorrow', () => {
+  const a = item({ title: 'Nvidia publica nuevo driver Game Ready', url: 'https://news.google.com/rss/articles/abc' });
+  const b = item({ title: 'Nvidia publica el nuevo driver Game Ready' });
+  const [c] = prefilter([a, b], profile, { now }).candidates;
+  assert.deepEqual(c.memberKeys.sort(), [a.url, b.url].sort());
+});
+
+test('a Google News front-page cluster counts its outlets as sources', () => {
+  const story = item({ topic: 'politics', url: 'https://news.google.com/rss/articles/x', extra: { related: 6 } });
+  const [c] = prefilter([story], profile, { now }).candidates;
+  assert.equal(c.sources, 6);
+});

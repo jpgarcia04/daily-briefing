@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import { chatJson } from '../llm/client.js';
 import { errorMessage } from '../collect.js';
+import { isGoogleNews, representativeScore } from './filter.js';
 
 /** @typedef {import('./filter.js').Candidate} Candidate */
 /** @typedef {import('../config.js').Profile} Profile */
@@ -56,7 +57,7 @@ export function systemPrompt(profile, topics, context = {}) {
     extras.push(`- reason (solo temas ${reasonTopics.join(', ')}): por qué le importa a ${who}, en 12 palabras como mucho, concreto (nada de "noticia relevante").`);
   }
   if (summaryTopics.length > 0) {
-    extras.push(`- summary_es (solo temas ${summaryTopics.join(', ')}): 1 o 2 frases claras, 40 palabras como mucho: qué es exactamente y para qué le sirve a ${who}. Usa SOLO la información del titular y el resumen recibidos; no inventes cifras, nombres ni detalles. Si hay poca información, una frase corta.`);
+    extras.push(`- summary_es (solo temas ${summaryTopics.join(', ')}): 1 frase clara, 25 palabras como mucho: qué es exactamente o qué ha pasado. Usa SOLO la información del titular y el resumen recibidos; no inventes cifras, nombres ni detalles.`);
   }
 
   const matches = context.matches?.length
@@ -164,14 +165,15 @@ export function representativeOf(id, byId) {
  * @returns {Scored[]}
  */
 export function applyReply(batch, byId) {
-  /** @type {Map<number, { outlets: Set<string>, official: boolean, merged: number }>} */
+  /** @type {Map<number, { outlets: Set<string>, official: boolean, merged: number, members: Candidate[] }>} */
   const groups = new Map();
   batch.forEach((c, id) => {
     const rep = representativeOf(id, byId);
-    const group = groups.get(rep) ?? { outlets: new Set(), official: false, merged: 0 };
+    const group = groups.get(rep) ?? { outlets: new Set(), official: false, merged: 0, members: [] };
     // Each candidate already stands for `sources` outlets; keep them distinct by id.
     for (let i = 0; i < c.sources; i++) group.outlets.add(`${id}:${i}`);
     group.official ||= c.official;
+    group.members.push(c);
     if (rep !== id) group.merged++;
     groups.set(rep, group);
   });
@@ -179,9 +181,15 @@ export function applyReply(batch, byId) {
   /** @type {Scored[]} */
   const scored = [];
   for (const [rep, group] of groups) {
-    const c = batch[rep];
     const entry = byId.get(rep);
-    const merged = { ...c, sources: group.outlets.size, official: group.official };
+    // The model's pick tells the story; a direct link with text from the same group
+    // is better to open and to summarise than a Google News redirect.
+    const direct = isGoogleNews(batch[rep])
+      ? group.members.filter((m) => !isGoogleNews(m)).sort((a, b) => representativeScore(b) - representativeScore(a))[0]
+      : undefined;
+    const c = direct ? { ...direct, topic: batch[rep].topic } : batch[rep];
+    const memberKeys = [...new Set(group.members.flatMap((m) => m.memberKeys ?? [m.key]))];
+    const merged = { ...c, key: batch[rep].key, memberKeys, sources: group.outlets.size, official: group.official };
     // An item the model skipped is treated as uninteresting rather than guessed.
     const aiScore = entry ? entry.score : null;
     scored.push({

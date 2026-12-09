@@ -98,6 +98,7 @@ try {
       `- Candidatas para la IA: ${stats.candidates} · partidos: ${stats.matches}`,
       `- Modelo: ${stats.model ?? 'ninguno (sin IA)'} · historias repetidas fusionadas: ${stats.merged}`,
       `- Seleccionadas: ${stats.selected} · mensajes: ${stats.messages}`,
+      `- Resúmenes largos: ${stats.summaries.written} de ${stats.summaries.items} (${stats.summaries.models.join(', ') || 'ninguno'}) · repetidas quitadas: ${stats.summaries.dropped} · páginas leídas: ${stats.summaries.pagesRead} · bloqueadas por robots.txt: ${stats.summaries.blocked}`,
       ...stats.llmErrors.map((e) => `- ⚠️ IA: ${e}`),
       ...stats.failedSources.map((f) => `- ❌ ${f}`),
       '',

@@ -42,3 +42,12 @@ test('sendMessage rejects empty and oversized messages', async () => {
   await assert.rejects(sendMessage({ token: 't', chatId: '1', text: '' }), /empty/);
   await assert.rejects(sendMessage({ token: 't', chatId: '1', text: 'a'.repeat(4097) }), /4096/);
 });
+
+test('HTML messages are measured as Telegram does: long link URLs do not count', async () => {
+  const { sendMessage } = await import('../src/telegram.js');
+  const link = `<a href="https://news.google.com/rss/articles/${'x'.repeat(300)}">Titular</a>`;
+  const text = Array.from({ length: 20 }, () => link).join('\n'); // ~6.5K raw, ~160 visible
+  const fetchImpl = async () => new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }));
+  assert.deepEqual(await sendMessage({ token: 't', chatId: 'c', text, parseMode: 'HTML', fetchImpl }), { messageId: 1 });
+  await assert.rejects(sendMessage({ token: 't', chatId: 'c', text, fetchImpl }), /Telegram allows 4096/);
+});

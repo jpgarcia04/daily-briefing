@@ -31,6 +31,10 @@ function fakeWorld({ llmStatus = 200 } = {}) {
       const body = JSON.parse(init.body);
       llmCalls.push(body);
       if (llmStatus !== 200) return new Response('{}', { status: llmStatus });
+      if (body.messages[0].content.includes('Eres el redactor')) {
+        const items = body.messages[1].content.split('\n').slice(1).map((l) => ({ id: JSON.parse(l).id, summary_es: 'Resumen largo del lanzamiento.' }));
+        return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ items }) } }] }));
+      }
       const n = batchSize(body);
       const items = Array.from({ length: n }, (_, id) => {
         const line = JSON.parse(body.messages[1].content.split('\n')[id + 1]);
@@ -79,4 +83,13 @@ test('already-sent keys are not repeated', async () => {
   });
   assert.equal(stats.candidates, 1);
   assert.equal(stats.selected, 0);
+});
+
+test('summary topics get a second call that writes the long summaries', async () => {
+  const { fetchImpl, llmCalls } = fakeWorld();
+  const summaryProfile = { ...oneProvider, topics: { ...oneProvider.topics, ai: { ...oneProvider.topics.ai, detail: 'summary', summary_words: 70 } } };
+  const { messages, stats } = await runBriefing({ profile: summaryProfile, sources, env: { GEMINI_API_KEY: 'k' }, fetchImpl, now: NOW });
+  assert.equal(llmCalls.length, 2);
+  assert.match(messages[0], /\n   Resumen largo del lanzamiento\./);
+  assert.deepEqual(stats.summaries, { items: 1, written: 1, dropped: 0, pagesRead: 0, blocked: 0, models: ['primary'] });
 });
