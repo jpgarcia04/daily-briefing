@@ -51,6 +51,47 @@ export async function fetchText(
       await sleep(retryAfterMs(response.headers.get('retry-after'), retryDelayMs));
       continue;
     }
-    throw new Error(`HTTP ${response.status} ${response.statusText}`.trim());
+    throw new Error(`HTTP ${response.status} ${response.statusText}${await errorDetail(response)}`.trim());
+  }
+}
+
+/**
+ * Short, single-line detail from an error body (JSON APIs put it in `message`).
+ * @param {Response} response
+ */
+async function errorDetail(response) {
+  try {
+    const body = (await response.text()).trim();
+    if (!body) return '';
+    let detail = body;
+    try {
+      const json = JSON.parse(body);
+      detail = json.message ?? json.error ?? '';
+    } catch {
+      // Not JSON: HTML error pages are noise, so only keep short plain text.
+      if (body.startsWith('<') || body.length > 200) return '';
+    }
+    detail = String(detail).replace(/\s+/g, ' ').slice(0, 200);
+    return detail ? `: ${detail}` : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Fetches and parses JSON. Same retry and error rules as fetchText.
+ * @param {string} url
+ * @param {Parameters<typeof fetchText>[1]} [options]
+ * @returns {Promise<any>}
+ */
+export async function fetchJson(url, options = {}) {
+  const text = await fetchText(url, {
+    ...options,
+    headers: { Accept: 'application/json', ...options.headers },
+  });
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error('Response is not valid JSON');
   }
 }

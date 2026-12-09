@@ -31,12 +31,19 @@ const FootballSource = z
     type: z.literal('football'),
     provider: z.literal('football-data'),
     team: z.string().min(1),
+    team_id: z.number().int().positive().optional(), // skips the name lookup
+    competition: z.string().default('PD'), // where to look the team up by name
     include: z.array(z.enum(['next', 'last'])).default(['next', 'last']),
   })
   .strict();
 
 const HackerNewsSource = z
-  .object({ ...base, type: z.literal('hackernews'), min_points: z.number().int().positive() })
+  .object({
+    ...base,
+    type: z.literal('hackernews'),
+    min_points: z.number().int().positive(),
+    window_hours: z.number().int().positive().default(24),
+  })
   .strict();
 
 const GithubReleasesSource = z
@@ -44,6 +51,7 @@ const GithubReleasesSource = z
     ...base,
     type: z.literal('github_releases'),
     repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
+    include_prereleases: z.boolean().default(false),
   })
   .strict();
 
@@ -52,7 +60,8 @@ const GithubCommitsSource = z
     ...base,
     type: z.literal('github_commits'),
     repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
-    path: z.string().min(1),
+    path: z.string().min(1).optional(),
+    since_days: z.number().int().positive().default(7),
   })
   .strict();
 
@@ -81,6 +90,10 @@ const SourcesFile = z
 /** @typedef {z.infer<typeof Source>} Source */
 /** @typedef {z.infer<typeof RssSource>} RssSource */
 /** @typedef {z.infer<typeof GoogleNewsSource>} GoogleNewsSource */
+/** @typedef {z.infer<typeof FootballSource>} FootballSource */
+/** @typedef {z.infer<typeof HackerNewsSource>} HackerNewsSource */
+/** @typedef {z.infer<typeof GithubReleasesSource>} GithubReleasesSource */
+/** @typedef {z.infer<typeof GithubCommitsSource>} GithubCommitsSource */
 
 /**
  * Parses and validates the sources YAML text.

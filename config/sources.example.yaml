@@ -48,10 +48,11 @@ sources:
     topic: dev
     url: https://simonwillison.net/atom/everything/
 
-  - id: hnrss-frontpage-300
-    type: rss
+  - id: hackernews-300           # official Algolia API, gives points and comments
+    type: hackernews
     topic: dev
-    url: https://hnrss.org/frontpage?points=300
+    min_points: 300
+    window_hours: 24
 
   - id: github-changelog
     type: rss
@@ -98,7 +99,7 @@ sources:
     type: football
     topic: football
     provider: football-data
-    team: FC Barcelona
+    team: FC Barcelona            # looked up in LaLiga (competition: PD); or set team_id
 
   - id: malaga-matches
     type: football
@@ -134,11 +135,18 @@ sources:
     topic: laptop
     repo: torvalds/linux
     path: drivers/platform/x86/acer-wmi.c
+    since_days: 30
 
   - id: linuwu-sense-releases
     type: github_releases
     topic: laptop
     repo: PXDiv/Div-Linuwu-Sense
+
+  - id: acer-wmi-battery-commits
+    type: github_commits
+    topic: laptop
+    repo: frederik-h/acer-wmi-battery
+    since_days: 30
 
   # ---------- Politics (threshold 9/10) ----------
   - id: gnews-politica-espana

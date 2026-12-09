@@ -75,6 +75,7 @@ async function pool(list, limit, task) {
 /** @param {number | null} hours */
 function age(hours) {
   if (hours == null) return '-';
+  if (hours < 0) return 'futuro'; // e.g. the next match
   if (hours < 48) return `${Math.round(hours)} h`;
   return `${Math.round(hours / 24)} d`;
 }
