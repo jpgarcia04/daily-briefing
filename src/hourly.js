@@ -1,0 +1,149 @@
+// @ts-check
+import { collectAll } from './collect.js';
+import { prefilter } from './pipeline/filter.js';
+import { scoreCandidates } from './pipeline/score.js';
+import { writeSummaries } from './pipeline/write.js';
+import { composeAlert } from './pipeline/compose.js';
+import { toPoolEntry, worthPooling } from './pipeline/pool.js';
+import { isQuiet, localParts } from './schedule.js';
+import { skipSet } from './state.js';
+
+/** @typedef {import('./config.js').Profile} Profile */
+/** @typedef {import('./config.js').Source} Source */
+/** @typedef {import('./state.js').State} State */
+/** @typedef {import('./state.js').PoolEntry} PoolEntry */
+/** @typedef {import('./pipeline/score.js').Scored} Scored */
+/** @typedef {import('./pipeline/select.js').Section} Section */
+
+/**
+ * @typedef {object} HourlyStats
+ * Only counts and names: safe to print in public workflow logs.
+ * @property {number} sources
+ * @property {string[]} failedSources
+ * @property {number} collected
+ * @property {number} fresh New candidates the AI had not read yet.
+ * @property {string | null} model
+ * @property {string[]} llmErrors
+ * @property {number} pooled Items kept for the briefing.
+ * @property {number} alerted Items sent now.
+ * @property {boolean} loud
+ * @property {string} skipped Why nothing was sent, if nothing was.
+ */
+
+/**
+ * @typedef {object} HourlyResult
+ * @property {string[]} messages Alert messages (empty when nothing is worth sending now).
+ * @property {boolean} silent Send them without sound.
+ * @property {string[]} alertedKeys Keys of what the messages contain.
+ * @property {string[]} alertedTitles
+ * @property {string[]} seenKeys Everything the AI read this run.
+ * @property {Record<string, PoolEntry>} pool New entries for the pool.
+ * @property {HourlyStats} stats
+ */
+
+/**
+ * One hourly check: reads what is new since the last runs, has the AI score it,
+ * sends at once what is worth seeing now and keeps the rest for the briefing.
+ *
+ * @param {object} params
+ * @param {Profile} params.profile
+ * @param {Source[]} params.sources
+ * @param {State} params.state
+ * @param {NodeJS.ProcessEnv} [params.env]
+ * @param {typeof fetch} [params.fetchImpl]
+ * @param {Date} [params.now]
+ * @param {(ms: number) => Promise<void>} [params.sleepImpl]
+ * @returns {Promise<HourlyResult>}
+ */
+export async function runHourly({ profile, sources, state, env = process.env, fetchImpl, now = new Date(), sleepImpl }) {
+  const alerts = profile.alerts;
+  const results = await collectAll(sources, { env, fetchImpl });
+  const failed = results.filter((r) => r.status === 'fail');
+  const items = results.flatMap((r) => r.items);
+
+  // Skip what was sent, what the AI already read and what is waiting in the pool.
+  const { candidates } = prefilter(items, profile, { now: now.getTime(), alreadySent: skipSet(state) });
+
+  /** @type {HourlyResult} */
+  const result = {
+    messages: [],
+    silent: true,
+    alertedKeys: [],
+    alertedTitles: [],
+    seenKeys: [],
+    pool: {},
+    stats: {
+      sources: results.length,
+      failedSources: failed.map((r) => `${r.source.id} (${r.error})`),
+      collected: items.length,
+      fresh: candidates.length,
+      model: null,
+      llmErrors: [],
+      pooled: 0,
+      alerted: 0,
+      loud: false,
+      skipped: '',
+    },
+  };
+  if (candidates.length === 0) {
+    result.stats.skipped = 'nada nuevo';
+    return result;
+  }
+
+  const scored = await scoreCandidates(candidates, profile, profile.llm.briefing, {
+    env,
+    fetchImpl,
+    sleepImpl,
+    context: {
+      known: [...state.recent.map((r) => r.title), ...Object.values(state.pool).map((e) => e.titleEs || e.title)],
+    },
+  });
+  result.stats.model = scored.model;
+  result.stats.llmErrors = scored.errors;
+  // Without a model nothing is marked as read: the next hour tries again.
+  if (!scored.model) {
+    result.stats.skipped = 'sin IA';
+    return result;
+  }
+  result.seenKeys = candidates.flatMap((c) => c.memberKeys ?? [c.key]);
+
+  const { date: today } = localParts(now, profile.timezone);
+  const sentToday = state.alerts.date === today ? state.alerts.count : 0;
+  const maxAgeMs = alerts.max_age_hours * 3_600_000;
+  const worthNow = scored.items
+    .filter((s) => s.aiScore != null && s.score >= alerts.min_score)
+    .filter((s) => s.publishedAt && now.getTime() - s.publishedAt.getTime() <= maxAgeMs)
+    .sort((a, b) => b.score - a.score);
+
+  /** @type {Scored[]} */
+  let chosen = [];
+  if (!alerts.enabled) result.stats.skipped = 'avisos desactivados';
+  else if (worthNow.length === 0) result.stats.skipped = 'nada para ahora';
+  else if (isQuiet(now, profile.timezone, alerts.quiet_hours)) result.stats.skipped = 'horas de silencio';
+  else if (sentToday >= alerts.max_per_day) result.stats.skipped = `límite diario (${alerts.max_per_day})`;
+  else chosen = worthNow;
+
+  if (chosen.length > 0) {
+    /** @type {Section[]} */
+    const sections = Object.entries(profile.topics)
+      .map(([name, topic]) => ({ name, topic, matches: [], items: chosen.filter((c) => c.topic === name) }))
+      .filter((s) => s.items.length > 0);
+    const written = await writeSummaries(sections, profile, profile.llm.write ?? profile.llm.briefing, { env, fetchImpl, sleepImpl });
+    result.stats.llmErrors.push(...written.errors.map((e) => `resúmenes: ${e}`));
+    const kept = sections.flatMap((s) => s.items);
+    result.messages = composeAlert(sections, { now, timeZone: profile.timezone });
+    result.alertedKeys = kept.flatMap((i) => i.memberKeys ?? [i.key]);
+    result.alertedTitles = kept.map((i) => i.titleEs || i.title);
+    result.silent = !kept.some((i) => i.score >= alerts.loud_min_score && i.tags.some((t) => alerts.loud_tags.includes(t)));
+    result.stats.alerted = kept.length;
+    result.stats.loud = !result.silent;
+  }
+
+  const alertedKeys = new Set(result.alertedKeys);
+  for (const item of scored.items) {
+    if (alertedKeys.has(item.key) || !worthPooling(item, profile)) continue;
+    result.pool[item.key] = toPoolEntry(item, now);
+  }
+  result.stats.pooled = Object.keys(result.pool).length;
+  return result;
+}

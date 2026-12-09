@@ -1,0 +1,33 @@
+# TEMPORARY: one real hourly check from this PR, with the real config and a throwaway
+# copy of the state (nothing is committed). Removed before merge.
+name: tmp hourly test
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  hourly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ vars.ALFRED_DATA_REPO || format('{0}/alfred-data', github.repository_owner) }}
+          ssh-key: ${{ secrets.ALFRED_DATA_KEY }}
+          token: ${{ secrets.ALFRED_DATA_TOKEN || github.token }}
+          path: data
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: cp data/state/sent.json "$RUNNER_TEMP/state.json"
+      - run: node scripts/briefing.js --profile data/config/profile.yaml --sources data/config/sources.yaml --state "$RUNNER_TEMP/state.json" --mode hourly
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          FOOTBALL_DATA_TOKEN: ${{ secrets.FOOTBALL_DATA_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}

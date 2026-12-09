@@ -31,10 +31,11 @@ export function readTelegramConfig(env = process.env) {
  * @param {string} params.chatId Target chat id.
  * @param {string} params.text Message text (max 4096 characters).
  * @param {'HTML' | 'MarkdownV2'} [params.parseMode]
+ * @param {boolean} [params.silent] Deliver without sound or vibration.
  * @param {typeof fetch} [params.fetchImpl] Injected for tests.
  * @returns {Promise<{ messageId: number }>}
  */
-export async function sendMessage({ token, chatId, text, parseMode, fetchImpl = fetch }) {
+export async function sendMessage({ token, chatId, text, parseMode, silent = false, fetchImpl = fetch }) {
   if (!text) throw new Error('Message text is empty');
   // Telegram counts the text after parsing entities: tags and long link URLs do not count.
   const length = parseMode === 'HTML' ? visibleLength(text) : text.length;
@@ -44,6 +45,7 @@ export async function sendMessage({ token, chatId, text, parseMode, fetchImpl = 
 
   const body = { chat_id: chatId, text, disable_web_page_preview: true };
   if (parseMode) body.parse_mode = parseMode;
+  if (silent) body.disable_notification = true;
 
   const response = await fetchImpl(`${API_BASE}/bot${token}/sendMessage`, {
     method: 'POST',

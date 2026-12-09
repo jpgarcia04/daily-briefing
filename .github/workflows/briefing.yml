@@ -1,18 +1,18 @@
-name: Noticiero
+name: Alfred
 
 on:
   schedule:
-    # 13:00 Madrid is 12:00 UTC in winter and 11:00 UTC in summer. Running at
-    # both hours means one always lands after 13:00 local; the script sends on
-    # the first run past that time and skips the rest of the day.
+    # Every hour. Each run decides: the first run past 13:00 Madrid (summer or
+    # winter) sends the daily briefing; every other run is the hourly check, which
+    # sends what is worth seeing now and keeps the rest for the briefing.
     # Minute 7 avoids the top-of-the-hour rush, when Actions delays crons most.
-    - cron: '7 11,12 * * *'
+    - cron: '7 * * * *'
   workflow_dispatch:
     inputs:
       mode:
-        description: 'preview = te lo manda sin guardar nada · daily = cuenta como el noticiero de hoy'
+        description: 'preview = noticiero sin guardar nada · daily = cuenta como el noticiero de hoy · hourly = revisión de cada hora ahora'
         type: choice
-        options: [preview, daily]
+        options: [preview, daily, hourly]
         default: preview
 
 permissions:
@@ -46,7 +46,7 @@ jobs:
           cache: npm
       - run: npm ci
 
-      - name: Build and send the briefing
+      - name: Briefing or hourly check
         run: >-
           node scripts/briefing.js
           --profile data/config/profile.yaml

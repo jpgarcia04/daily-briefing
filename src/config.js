@@ -159,11 +159,27 @@ const Provider = z
   })
   .strict();
 
+const HHMM = z.string().regex(/^\d{2}:\d{2}$/);
+
+// Hourly check: what is worth seeing now goes out at once, the rest waits for the briefing.
+const Alerts = z
+  .object({
+    enabled: z.boolean().default(true),
+    min_score: z.number().min(1).max(10).default(8), // final score to send it now
+    max_age_hours: z.number().positive().default(3), // older news waits for the briefing
+    quiet_hours: z.tuple([HHMM, HHMM]).default(['23:00', '09:00']), // local [from, to): nothing is sent
+    max_per_day: z.number().int().positive().default(10), // safety limit against bugs, not a quota
+    loud_tags: z.array(z.string()).default(['driver', 'bios', 'problema', 'fichaje', 'lesion', 'lanzamiento']),
+    loud_min_score: z.number().min(1).max(10).default(9), // with a loud tag: notification with sound
+  })
+  .strict();
+
 const ProfileFile = z
   .object({
     name: z.string().default(''),
     timezone: z.string().default('Europe/Madrid'),
-    briefing_time: z.string().regex(/^\d{2}:\d{2}$/).default('13:00'),
+    briefing_time: HHMM.default('13:00'),
+    alerts: Alerts.default(() => Alerts.parse({})),
     topics: z.record(z.string(), Topic).refine((t) => Object.keys(t).length > 0, 'at least one topic'),
     llm: z
       .object({
@@ -187,6 +203,7 @@ const ProfileFile = z
 /** @typedef {z.infer<typeof ProfileFile>} Profile */
 /** @typedef {z.infer<typeof Topic>} TopicConfig */
 /** @typedef {z.infer<typeof Provider>} ProviderConfig */
+/** @typedef {z.infer<typeof Alerts>} AlertsConfig */
 
 /**
  * @param {z.ZodError} error

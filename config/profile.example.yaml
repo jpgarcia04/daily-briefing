@@ -2,7 +2,15 @@
 # Each topic name must match the `topic` of its sources in sources.yaml.
 name: Alex
 timezone: Europe/Madrid
-briefing_time: "13:00"        # local time; used from phase 4 (cron)
+briefing_time: "13:00"        # local time: the first hourly run past it sends the briefing
+
+alerts:                       # hourly check: what is worth seeing now goes out at once
+  min_score: 8                # final score (1-10) to send it now; the rest waits for the briefing
+  max_age_hours: 3
+  quiet_hours: ["23:00", "09:00"]
+  max_per_day: 10             # safety limit against bugs, not a quota
+  loud_tags: [driver, bios, problema, fichaje, lesion, lanzamiento]
+  loud_min_score: 9           # with one of those tags: notification with sound
 
 topics:                       # order here = order of sections in the message
   football:

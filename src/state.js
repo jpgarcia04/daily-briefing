@@ -1,24 +1,70 @@
 // @ts-check
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { createHash } from 'node:crypto';
 
 /**
- * What Alfred already delivered. Lives in the private data repo.
+ * A scored item kept between hourly runs until the next briefing. Plain JSON.
+ * @typedef {object} PoolEntry
+ * @property {string} sourceId
+ * @property {string} topic
+ * @property {boolean} official
+ * @property {string} title
+ * @property {string} url
+ * @property {string | null} publishedAt ISO time
+ * @property {string} summary
+ * @property {string} [content] Trimmed article text, for the summary pass.
+ * @property {string} [publisher]
+ * @property {string} key
+ * @property {string[]} memberKeys
+ * @property {number} sources
+ * @property {number} objective
+ * @property {number | null} aiScore
+ * @property {number} score
+ * @property {string} titleEs
+ * @property {string} reason
+ * @property {string} summaryEs
+ * @property {string[]} tags
+ * @property {string} scoredAt ISO time
+ */
+
+/**
+ * What Alfred already delivered or read. Lives in the private data repo.
  * @typedef {object} State
- * @property {1} version
+ * @property {2} version
  * @property {string | null} lastBriefing Local date (YYYY-MM-DD) of the last daily briefing.
- * @property {Record<string, string>} sent Item key -> ISO time it was sent.
+ * @property {Record<string, string>} sent Item key -> ISO time it was sent (briefing or alert).
+ * @property {Record<string, string>} seen Hashed item key (see hashKey) -> ISO time the AI scored it.
+ * @property {Record<string, PoolEntry>} pool Scored items waiting for the next briefing.
+ * @property {Array<{ title: string, at: string }>} recent Stories already told, so a new outlet does not retell them.
+ * @property {{ date: string | null, count: number }} alerts Alert messages sent on a local date.
  */
 
 /** Longer than any source window (max 30 days), so pruned items never come back. */
 export const RETENTION_DAYS = 45;
+/** Longer than any topic's max_age_hours, so a seen item is never scored twice. */
+export const SEEN_DAYS = 4;
+/** The briefing empties the pool every day; this only guards against a briefing that never ran. */
+export const POOL_HOURS = 48;
+export const RECENT_HOURS = 36;
 
 /** @returns {State} */
-export const emptyState = () => ({ version: 1, lastBriefing: null, sent: {} });
+export const emptyState = () => ({
+  version: 2,
+  lastBriefing: null,
+  sent: {},
+  seen: {},
+  pool: {},
+  recent: [],
+  alerts: { date: null, count: 0 },
+});
+
+/** @param {unknown} value */
+const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /**
- * Reads the state file. A missing file means a fresh start; a corrupt one is an
- * error (better to stop than to resend everything).
+ * Reads the state file (version 1 files are upgraded). A missing file means a fresh
+ * start; a corrupt one is an error (better to stop than to resend everything).
  * @param {string} path
  * @returns {Promise<State>}
  */
@@ -31,24 +77,43 @@ export async function loadState(path) {
     throw error;
   }
   const data = JSON.parse(text);
-  if (data?.version !== 1 || typeof data.sent !== 'object' || data.sent === null) {
+  if (![1, 2].includes(data?.version) || !isRecord(data.sent)) {
     throw new Error(`Unrecognised state file: ${path}`);
   }
-  return { version: 1, lastBriefing: data.lastBriefing ?? null, sent: data.sent };
+  return {
+    ...emptyState(),
+    lastBriefing: data.lastBriefing ?? null,
+    sent: data.sent,
+    seen: isRecord(data.seen) ? data.seen : {},
+    pool: isRecord(data.pool) ? data.pool : {},
+    recent: Array.isArray(data.recent) ? data.recent : [],
+    alerts: isRecord(data.alerts) ? { date: data.alerts.date ?? null, count: Number(data.alerts.count) || 0 } : { date: null, count: 0 },
+  };
 }
+
+/**
+ * @param {Record<string, string>} map
+ * @param {number} cutoff
+ */
+const since = (map, cutoff) => Object.fromEntries(Object.entries(map).filter(([, iso]) => new Date(iso).getTime() >= cutoff));
 
 /**
  * @param {State} state
  * @param {Date} now
- * @param {number} [days]
+ * @param {number} [days] Retention of `sent`.
  * @returns {State}
  */
 export function prune(state, now, days = RETENTION_DAYS) {
-  const cutoff = now.getTime() - days * 86_400_000;
-  const sent = Object.fromEntries(
-    Object.entries(state.sent).filter(([, iso]) => new Date(iso).getTime() >= cutoff),
-  );
-  return { ...state, sent };
+  const t = now.getTime();
+  return {
+    ...state,
+    sent: since(state.sent, t - days * 86_400_000),
+    seen: since(state.seen, t - SEEN_DAYS * 86_400_000),
+    pool: Object.fromEntries(
+      Object.entries(state.pool).filter(([, e]) => new Date(e.scoredAt).getTime() >= t - POOL_HOURS * 3_600_000),
+    ),
+    recent: state.recent.filter((r) => new Date(r.at).getTime() >= t - RECENT_HOURS * 3_600_000),
+  };
 }
 
 /**
@@ -64,12 +129,62 @@ export function recordSent(state, keys, now) {
 }
 
 /**
+ * Short stable id for a key. `seen` gets thousands of entries a day, many of them
+ * 250-character Google News URLs: hashing keeps the hourly commit small.
+ * @param {string} key
+ */
+export const hashKey = (key) => createHash('sha256').update(key).digest('base64url').slice(0, 16);
+
+/**
+ * @param {State} state
+ * @param {string[]} keys
+ * @param {Date} now
+ * @returns {State}
+ */
+export function recordSeen(state, keys, now) {
+  const seen = { ...state.seen };
+  for (const key of keys) if (key) seen[hashKey(key)] = now.toISOString();
+  return { ...state, seen };
+}
+
+/**
+ * Everything a run should not hand to the AI again: sent, already read or pooled.
+ * @param {State} state
+ * @returns {{ has: (key: string) => boolean }}
+ */
+export function skipSet(state) {
+  const plain = new Set([...Object.keys(state.sent), ...Object.values(state.pool).flatMap((e) => e.memberKeys)]);
+  return { has: (key) => plain.has(key) || hashKey(key) in state.seen };
+}
+
+/**
+ * @param {State} state
+ * @param {string[]} titles
+ * @param {Date} now
+ * @returns {State}
+ */
+export function recordStories(state, titles, now) {
+  return { ...state, recent: [...state.recent, ...titles.filter(Boolean).map((title) => ({ title, at: now.toISOString() }))] };
+}
+
+/** @param {Record<string, any>} map */
+const sorted = (map) => Object.fromEntries(Object.entries(map).sort(([a], [b]) => a.localeCompare(b)));
+
+/**
  * Writes the state with sorted keys, so git diffs stay small and readable.
  * @param {string} path
  * @param {State} state
  */
 export async function saveState(path, state) {
-  const sent = Object.fromEntries(Object.entries(state.sent).sort(([a], [b]) => a.localeCompare(b)));
+  const out = {
+    version: 2,
+    lastBriefing: state.lastBriefing,
+    alerts: state.alerts,
+    sent: sorted(state.sent),
+    seen: sorted(state.seen),
+    recent: state.recent,
+    pool: sorted(state.pool),
+  };
   await mkdir(dirname(path), { recursive: true }); // a new data repo has no state/ yet
-  await writeFile(path, `${JSON.stringify({ version: 1, lastBriefing: state.lastBriefing, sent }, null, 2)}\n`);
+  await writeFile(path, `${JSON.stringify(out, null, 2)}\n`);
 }

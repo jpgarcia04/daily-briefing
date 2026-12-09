@@ -23,6 +23,7 @@ import { isGoogleNews, representativeScore } from './filter.js';
 /**
  * @typedef {object} ScoreContext Extra facts the model should know about.
  * @property {string[]} [matches] Match lines already in the briefing (results, fixtures).
+ * @property {string[]} [known] Stories already told or already waiting for the briefing.
  */
 
 export const TAGS = ['fichaje', 'rumor', 'lesion', 'lanzamiento', 'driver', 'bios', 'problema'];
@@ -64,11 +65,15 @@ export function systemPrompt(profile, topics, context = {}) {
     ? `\nEstos partidos ya salen en el noticiero con su resultado o su fecha:\n${context.matches.map((m) => `- ${m}`).join('\n')}\nDe las crónicas y previas de cada uno de esos partidos quédate como mucho con UNA: la que más aporte (datos y estadísticas, declaraciones, análisis, lesiones, polémica) y no se limite a repetir el marcador o la fecha. Las demás de ese partido, same_as hacia ella.\n`
     : '';
 
+  const known = context.known?.length
+    ? `\nEstas historias ya se le han contado a ${who} o ya están guardadas para su noticiero:\n${context.known.map((k) => `- ${k}`).join('\n')}\nSi una noticia cuenta una de ellas sin un hecho nuevo importante, score 1 aunque el medio o el titular sean otros.\n`
+    : '';
+
   return `Eres el editor del noticiero personal de ${who}. Valoras noticias según SUS intereses, no según su importancia general.
 
 Intereses por tema:
 ${interests}
-${matches}
+${matches}${known}
 Para cada noticia devuelve:
 - id y score: de 1 a 10, cuánto le interesa a ${who} según el interés de su tema. 10 = imprescindible hoy; 7 = merece estar en el noticiero; 4 o menos = no le interesa. Sé exigente: la mayoría deben puntuar bajo.
 - same_as: si cuenta LA MISMA historia que otra noticia de la lista (el mismo hecho, aunque el titular, el medio o el tema sean distintos), elige la más completa y concreta del grupo y en todas las demás pon same_as con el id de esa. La elegida no lleva same_as.

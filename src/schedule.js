@@ -25,8 +25,8 @@ export function localParts(date, timeZone) {
 /**
  * Decides whether a scheduled run should send the daily briefing.
  *
- * The cron runs at two UTC hours so one of them lands after the local
- * briefing time in both winter and summer (and survives Actions delays).
+ * The cron runs every hour (in UTC), so one run always lands after the local
+ * briefing time in winter and summer, and survives Actions delays.
  * The first run past the briefing time sends; later runs that day skip.
  *
  * @param {object} params
@@ -41,4 +41,15 @@ export function shouldSendBriefing({ now, timeZone, briefingTime, lastBriefing }
   if (lastBriefing === date) return { send: false, today: date, reason: `already sent today (${date})` };
   if (time < briefingTime) return { send: false, today: date, reason: `too early (${time} < ${briefingTime})` };
   return { send: true, today: date, reason: `due (${time} >= ${briefingTime})` };
+}
+
+/**
+ * True inside the local quiet hours [from, to), which may cross midnight.
+ * @param {Date} now
+ * @param {string} timeZone
+ * @param {[string, string]} quietHours "HH:MM" local
+ */
+export function isQuiet(now, timeZone, [from, to]) {
+  const { time } = localParts(now, timeZone);
+  return from <= to ? time >= from && time < to : time >= from || time < to;
 }
