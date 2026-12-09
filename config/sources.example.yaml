@@ -1,29 +1,148 @@
-# Example sources. Adding a source = adding a block here.
-# Code is only needed when a new `type` appears.
+# Source catalogue. Adding a source = adding a block here.
+# Code is only needed when a new `type` appears (see src/sources/index.js).
 # Common fields: id (unique), type, topic, enabled (default true), official (default false)
+#
+# Check them all from GitHub Actions: Actions -> "Comprobar fuentes" -> Run workflow.
+
 sources:
+  # ---------- AI ----------
   - id: openai-news
     type: rss
     topic: ai
     url: https://openai.com/news/rss.xml
     official: true
 
+  - id: deepmind-blog
+    type: rss
+    topic: ai
+    url: https://deepmind.google/blog/rss.xml
+    official: true
+
+  - id: google-ai-blog
+    type: rss
+    topic: ai
+    url: https://blog.google/technology/ai/rss/
+    official: true
+
+  - id: huggingface-blog
+    type: rss
+    topic: ai
+    url: https://huggingface.co/blog/feed.xml
+
+  - id: gnews-anthropic          # Anthropic has no RSS feed
+    type: google_news
+    topic: ai
+    query: Anthropic Claude
+    lang: en
+    country: US
+    when: 1d
+
+  - id: xataka
+    type: rss
+    topic: ai
+    url: https://www.xataka.com/feedburner.xml
+
+  # ---------- Dev ----------
+  - id: simon-willison
+    type: rss
+    topic: dev
+    url: https://simonwillison.net/atom/everything/
+
+  - id: hnrss-frontpage-300
+    type: rss
+    topic: dev
+    url: https://hnrss.org/frontpage?points=300
+
+  - id: github-changelog
+    type: rss
+    topic: dev
+    url: https://github.blog/changelog/feed/
+    official: true
+
+  # ---------- Football ----------
   - id: gnews-barca
     type: google_news
     topic: football
     query: '"FC Barcelona" OR Barça'
-    lang: es
-    country: ES
     when: 1d
+
+  - id: gnews-barca-fichajes
+    type: google_news
+    topic: football
+    query: Barça (fichaje OR lesión OR lesionado)
+    when: 1d
+
+  - id: gnews-malaga
+    type: google_news
+    topic: football
+    query: '"Málaga CF"'
+    when: 1d
+
+  - id: mundodeportivo-futbol
+    type: rss
+    topic: football
+    url: https://www.mundodeportivo.com/feed/rss/futbol
+
+  - id: sport-last-news
+    type: rss
+    topic: football
+    url: https://www.sport.es/es/rss/last-news/news.xml
+
+  - id: football-espana
+    type: rss
+    topic: football
+    url: https://www.football-espana.net/feed
 
   - id: barca-matches
     type: football
     topic: football
     provider: football-data
     team: FC Barcelona
-    include: [next, last]
 
-  - id: hn-top
-    type: hackernews
-    topic: dev
-    min_points: 300
+  - id: malaga-matches
+    type: football
+    topic: football
+    provider: football-data
+    team: Málaga CF
+
+  # ---------- Laptop (Acer Nitro V15 ANV15-51, RTX 4050, Coolant) ----------
+  - id: nvidia-geforce-news      # includes every Game Ready Driver post
+    type: rss
+    topic: laptop
+    url: https://www.nvidia.com/content/rss/geforce/news/index.php
+    official: true
+
+  - id: gnews-nitro-v15
+    type: google_news
+    topic: laptop
+    query: '"Nitro V15" OR "ANV15-51"'
+    when: 7d
+
+  - id: gnews-rtx-4050-driver
+    type: google_news
+    topic: laptop
+    query: '"RTX 4050" driver'
+    when: 2d
+
+  - id: linux-acer-wmi           # changes to the WMI interface Coolant relies on
+    type: github_commits
+    topic: laptop
+    repo: torvalds/linux
+    path: drivers/platform/x86/acer-wmi.c
+
+  - id: linuwu-sense-releases
+    type: github_releases
+    topic: laptop
+    repo: PXDiv/Div-Linuwu-Sense
+
+  # ---------- Politics (threshold 9/10) ----------
+  - id: gnews-politica-espana
+    type: google_news
+    topic: politics
+    query: Gobierno OR Congreso OR "Sánchez" OR Feijóo
+    when: 1d
+
+  - id: elpais-espana
+    type: rss
+    topic: politics
+    url: https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/espana/portada
