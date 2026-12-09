@@ -128,7 +128,8 @@ export function prefilter(items, profile, { now = Date.now(), alreadySent = new 
 
   for (const item of items) {
     const key = item.key || item.url;
-    if (alreadySent.has(key)) continue;
+    // The next match is a reminder: it shows in every briefing until it is played.
+    if (alreadySent.has(key) && item.extra?.kind !== 'next') continue;
     const topic = profile.topics[item.topic];
     if (!topic) continue;
 
