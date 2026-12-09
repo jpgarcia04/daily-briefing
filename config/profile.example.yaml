@@ -5,10 +5,11 @@ timezone: Europe/Madrid
 briefing_time: "13:00"        # local time: the first hourly run past it sends the briefing
 
 alerts:                       # hourly check: what is worth seeing now goes out at once
-  min_score: 8                # final score (1-10) to send it now; the rest waits for the briefing
+  min_score: 8.5              # final score (1-10) to send it now; the rest waits for the briefing
   max_age_hours: 3
   quiet_hours: ["23:00", "09:00"]
   max_per_day: 10             # safety limit against bugs, not a quota
+  max_items_per_topic: 2      # per message, so no section floods it
   loud_tags: [driver, bios, problema, fichaje, lesion, lanzamiento]
   loud_min_score: 9           # with one of those tags: notification with sound
 
@@ -77,6 +78,7 @@ topics:                       # order here = order of sections in the message
     detail: summary
     summary_words: 40
     read_article: true
+    alert_min_score: 9.5      # world news only interrupts if it is huge; the rest waits for 13:00
     interest: >
       Lo más importante y más comentado del mundo hoy o ayer, o lo que está a
       punto de pasar (elecciones, cumbres, decisiones de gobiernos, conflictos,

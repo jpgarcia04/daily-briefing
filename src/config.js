@@ -143,6 +143,7 @@ const Topic = z
     detail: z.enum(['none', 'reason', 'summary']).default('reason'), // line under each headline
     summary_words: z.number().int().min(10).max(120).default(40), // longest summary, in words
     read_article: z.boolean().default(false), // open the article page when the feed has no text
+    alert_min_score: z.number().min(1).max(10).optional(), // stricter (or looser) than alerts.min_score
   })
   .strict();
 
@@ -165,10 +166,11 @@ const HHMM = z.string().regex(/^\d{2}:\d{2}$/);
 const Alerts = z
   .object({
     enabled: z.boolean().default(true),
-    min_score: z.number().min(1).max(10).default(8), // final score to send it now
+    min_score: z.number().min(1).max(10).default(8.5), // final score to send it now
     max_age_hours: z.number().positive().default(3), // older news waits for the briefing
     quiet_hours: z.tuple([HHMM, HHMM]).default(['23:00', '09:00']), // local [from, to): nothing is sent
     max_per_day: z.number().int().positive().default(10), // safety limit against bugs, not a quota
+    max_items_per_topic: z.number().int().positive().default(2), // per message, so no section floods it
     loud_tags: z.array(z.string()).default(['driver', 'bios', 'problema', 'fichaje', 'lesion', 'lanzamiento']),
     loud_min_score: z.number().min(1).max(10).default(9), // with a loud tag: notification with sound
   })

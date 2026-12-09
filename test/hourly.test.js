@@ -66,7 +66,7 @@ test('hourly: sends what is worth seeing now, with sound for a big launch, and p
   assert.equal(calls.length, 2); // scoring + summary of the alert
   assert.equal(result.messages.length, 1);
   assert.match(result.messages[0], /🔔 <b>Para ahora<\/b> · 13:00/);
-  assert.match(result.messages[0], /🤖 <a href="https:\/\/lab\.test\/x">Lab releases Model X<\/a> <i>\(The Lab\)<\/i>\n   Resumen de Lab releases Model X/);
+  assert.match(result.messages[0], /🤖 <b>IA<\/b>\n• <a href="https:\/\/lab\.test\/x">Lab releases Model X<\/a> <i>\(The Lab\)<\/i>\n   Resumen de Lab releases Model X/);
   assert.equal(result.silent, false); // lanzamiento with 9
   assert.deepEqual(result.alertedKeys, ['https://lab.test/x']);
   assert.deepEqual(Object.keys(result.pool), ['https://lab.test/paper']); // 6 = threshold 7 - 1; the 2 is dropped
@@ -144,10 +144,10 @@ test('briefing: pooled items are chosen even when the model fails now', async ()
   assert.ok(sentKeys.includes('https://lab.test/pooled'));
 });
 
-test('alert message lists each item with its section emoji', () => {
+test('alert message groups items by section, like the briefing', () => {
   const item = { ...candidate({ topic: 'ai' }), titleEs: 'Titular', summaryEs: 'Resumen.', aiScore: 9, score: 9, reason: '', tags: [] };
   const [message] = composeAlert([{ name: 'ai', topic: { ...profile.topics.ai, detail: 'summary' }, matches: [], items: [item] }], { now: NOW, timeZone: 'Europe/Madrid' });
-  assert.match(message, /^🔔 <b>Para ahora<\/b> · 13:00\n\n🤖 <a href="[^"]+">Titular<\/a> <i>\([^)]+\)<\/i>\n   Resumen\.$/);
+  assert.match(message, /^🔔 <b>Para ahora<\/b> · 13:00\n\n🤖 <b>IA<\/b>\n• <a href="[^"]+">Titular<\/a> <i>\([^)]+\)<\/i>\n   Resumen\.$/);
 });
 
 test('hourly: the very first check only pools, it never sends a burst', async () => {
@@ -155,4 +155,15 @@ test('hourly: the very first check only pools, it never sends a burst', async ()
   assert.equal(result.messages.length, 0);
   assert.match(result.stats.skipped, /primera revisión/);
   assert.ok('https://lab.test/x' in result.pool);
+});
+
+test('hourly: at most max_items_per_topic per section, and a topic can be stricter', async () => {
+  const items = [['Model X for phones', 'https://lab.test/x1', 1], ['Robots get Model X brains', 'https://lab.test/x2', 1], ['Cheaper Model X pricing announced today', 'https://lab.test/x3', 1]];
+  const capped = await runHourly({ profile: alertsProfile, sources, state: warm(), env, fetchImpl: world({ items }).fetchImpl, now: NOW });
+  assert.equal(capped.stats.alerted, 2);
+  assert.equal(Object.keys(capped.pool).length, 1); // the third waits for the briefing
+
+  const strict = { ...alertsProfile, topics: { ...alertsProfile.topics, ai: { ...alertsProfile.topics.ai, alert_min_score: 9.5 } } };
+  const none = await runHourly({ profile: strict, sources, state: warm(), env, fetchImpl: world().fetchImpl, now: NOW });
+  assert.equal(none.stats.alerted, 0);
 });

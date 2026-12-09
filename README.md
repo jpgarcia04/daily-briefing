@@ -29,7 +29,7 @@ Así se ve (ejemplo inventado):
 2. **Filtra sin IA**: quita lo viejo y las duplicadas.
 3. **Puntúa con IA** (una llamada): de 1 a 10 según tu interés en cada tema. Agrupa las que cuentan la misma
    historia y baja la nota de las que repiten algo que ya te contó.
-4. Lo que llega a la nota de aviso (8 por defecto) y salió hace menos de 3 horas, **te lo manda ya**, con
+4. Lo que llega a la nota de aviso (8,5 por defecto; cada tema puede pedir más con `alert_min_score`) y salió hace menos de 3 horas, **te lo manda ya**, con
    resumen. Lo urgente (un driver, una BIOS, un fichaje cerrado...) suena; lo demás llega en silencio. Entre las
    23:00 y las 9:00 no manda nada.
 5. Lo demás que podría entrar en el noticiero **lo guarda** en tu repo de datos.
@@ -153,7 +153,8 @@ Los avisos de cada hora se ajustan en `alerts`:
 | Campo | Qué hace | Por defecto |
 |---|---|---|
 | `enabled` | mandar avisos (si no, solo guarda para el noticiero) | `true` |
-| `min_score` | nota mínima para mandarlo ya | 8 |
+| `min_score` | nota mínima para mandarlo ya | 8,5 |
+| `max_items_per_topic` | máximo por sección en cada aviso; el resto espera al noticiero | 2 |
 | `max_age_hours` | lo más viejo va al noticiero | 3 |
 | `quiet_hours` | horas sin avisos, `[desde, hasta]` | `["23:00", "09:00"]` |
 | `max_per_day` | límite de seguridad de mensajes al día | 10 |

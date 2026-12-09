@@ -110,10 +110,16 @@ export async function runHourly({ profile, sources, state, env = process.env, fe
   const { date: today } = localParts(now, profile.timezone);
   const sentToday = state.alerts.date === today ? state.alerts.count : 0;
   const maxAgeMs = alerts.max_age_hours * 3_600_000;
+  const perTopic = new Map();
   const worthNow = scored.items
-    .filter((s) => s.aiScore != null && s.score >= alerts.min_score)
+    .filter((s) => s.aiScore != null && s.score >= (profile.topics[s.topic]?.alert_min_score ?? alerts.min_score))
     .filter((s) => s.publishedAt && now.getTime() - s.publishedAt.getTime() <= maxAgeMs)
-    .sort((a, b) => b.score - a.score);
+    .sort((a, b) => b.score - a.score)
+    .filter((s) => {
+      const n = perTopic.get(s.topic) ?? 0;
+      perTopic.set(s.topic, n + 1);
+      return n < alerts.max_items_per_topic; // the rest of that topic waits for the briefing
+    });
 
   /** @type {Scored[]} */
   let chosen = [];
