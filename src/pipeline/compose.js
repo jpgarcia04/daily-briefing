@@ -47,10 +47,20 @@ function sectionBlocks(section) {
     const title = escapeHtml(item.titleEs || item.title);
     const linked = item.url ? `<a href="${escapeAttr(item.url)}">${title}</a>` : title;
     const publisher = item.publisher ? ` <i>(${escapeHtml(item.publisher)})</i>` : '';
-    const reason = item.reason ? `\n   ↳ ${escapeHtml(item.reason)}` : '';
-    blocks.push(`• ${linked}${publisher}${reason}`);
+    blocks.push(`• ${linked}${publisher}${detailLine(item, section.topic.detail)}`);
   }
   return blocks;
+}
+
+/**
+ * The line under a headline, depending on the topic's `detail` setting.
+ * @param {import('./score.js').Scored} item
+ * @param {'none' | 'reason' | 'summary'} detail
+ */
+function detailLine(item, detail) {
+  if (detail === 'none') return '';
+  if (detail === 'summary' && item.summaryEs) return `\n   ${escapeHtml(item.summaryEs)}`;
+  return item.reason ? `\n   ↳ ${escapeHtml(item.reason)}` : '';
 }
 
 /**

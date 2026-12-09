@@ -78,3 +78,17 @@ test('Google News requests run one at a time', async () => {
   await Promise.all([1, 2, 3].map(() => fetchGoogleNews(source, { fetchImpl, gapMs: 0 })));
   assert.equal(maxInFlight, 1);
 });
+
+test('collectAll fills the outlet from the source name or the hostname', async () => {
+  const { collectAll } = await import('../src/collect.js');
+  const { impl } = fakeFetch(xml('<item><title>A</title><link>https://www.site.test/a</link></item>'));
+  const [named, unnamed] = await collectAll(
+    [
+      { id: 'n', type: 'rss', topic: 'ai', official: false, enabled: true, url: 'https://x.test/1', name: 'Mundo Deportivo' },
+      { id: 'u', type: 'rss', topic: 'ai', official: false, enabled: true, url: 'https://x.test/2' },
+    ],
+    { fetchImpl: impl },
+  );
+  assert.equal(named.items[0].publisher, 'Mundo Deportivo');
+  assert.equal(unnamed.items[0].publisher, 'site.test');
+});

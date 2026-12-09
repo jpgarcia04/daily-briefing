@@ -15,6 +15,7 @@ import { composeBriefing } from './pipeline/compose.js';
  * @property {string[]} failedSources
  * @property {number} collected
  * @property {number} candidates
+ * @property {number} merged Candidates the AI folded into another story.
  * @property {number} matches
  * @property {number} selected
  * @property {string | null} model
@@ -41,7 +42,12 @@ export async function runBriefing({ profile, sources, env = process.env, fetchIm
   const items = results.flatMap((r) => r.items);
 
   const { candidates, matches } = prefilter(items, profile, { now: now.getTime(), alreadySent });
-  const scored = await scoreCandidates(candidates, profile, profile.llm.briefing, { env, fetchImpl, sleepImpl });
+  const scored = await scoreCandidates(candidates, profile, profile.llm.briefing, {
+    env,
+    fetchImpl,
+    sleepImpl,
+    context: { matches: matches.map((m) => m.title) },
+  });
   const aiUsed = scored.model !== null;
   const sections = selectSections(scored.items, matches, profile, { aiUsed });
 
@@ -63,6 +69,7 @@ export async function runBriefing({ profile, sources, env = process.env, fetchIm
       failedSources: failed.map((r) => `${r.source.id} (${r.error})`),
       collected: items.length,
       candidates: candidates.length,
+      merged: scored.merged,
       matches: matches.length,
       selected: sections.reduce((n, s) => n + s.items.length + s.matches.length, 0),
       model: scored.model,

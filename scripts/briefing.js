@@ -32,7 +32,7 @@ try {
     `- Fuentes: ${stats.sources} (${stats.failedSources.length} con fallo)`,
     `- Noticias recogidas: ${stats.collected}`,
     `- Candidatas para la IA: ${stats.candidates} · partidos: ${stats.matches}`,
-    `- Modelo: ${stats.model ?? 'ninguno (sin IA)'}`,
+    `- Modelo: ${stats.model ?? 'ninguno (sin IA)'} · historias repetidas fusionadas: ${stats.merged}`,
     `- Seleccionadas: ${stats.selected} · mensajes: ${stats.messages}`,
     ...stats.llmErrors.map((e) => `- ⚠️ IA: ${e}`),
     ...stats.failedSources.map((f) => `- ❌ ${f}`),

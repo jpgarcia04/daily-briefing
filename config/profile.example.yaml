@@ -16,12 +16,14 @@ topics:                       # order here = order of sections in the message
       afecte a estos dos.
     always_tags: [fichaje, lesion]   # pass even under the threshold...
     always_max: 2                    # ...but at most this many per day
+    detail: none                     # the headline says it all
 
   ai:
     label: IA
     emoji: 🤖
     max_items: 3
     threshold: 7
+    detail: summary           # 1-2 sentences: what it is and why it matters to me
     interest: >
       Solo lanzamientos de modelos, herramientas de IA que un estudiante de
       desarrollo de aplicaciones pueda usar, o cambios grandes del sector.
@@ -33,6 +35,7 @@ topics:                       # order here = order of sections in the message
     max_items: 3
     threshold: 7
     max_age_hours: 72
+    detail: reason            # one line: why it affects my laptop
     interest: >
       Solo si afecta a un Acer Nitro V15 ANV15-51 con RTX 4050 y Windows 11, o a
       Coolant (app propia que controla ventiladores y perfiles por la interfaz WMI
@@ -43,6 +46,7 @@ topics:                       # order here = order of sections in the message
     emoji: 🛠️
     max_items: 3
     threshold: 7
+    detail: summary
     interest: >
       Herramientas nuevas, lanzamientos importantes (Node.js, Java, JavaScript,
       GitHub) y recomendaciones de gente con criterio.
@@ -53,6 +57,7 @@ topics:                       # order here = order of sections in the message
     max_items: 1
     threshold: 9
     prefilter_cap: 15
+    detail: summary
     interest: Solo lo muy relevante en España o en el mundo.
 
 llm:

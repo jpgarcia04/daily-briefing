@@ -9,7 +9,19 @@ import { errorMessage } from '../collect.js';
 /** @typedef {import('../llm/client.js').LlmContext} LlmContext */
 
 /**
- * @typedef {Candidate & { aiScore: number | null, score: number, titleEs: string, reason: string, tags: string[] }} Scored
+ * @typedef {Candidate & {
+ *   aiScore: number | null,
+ *   score: number,
+ *   titleEs: string,
+ *   reason: string,
+ *   summaryEs: string,
+ *   tags: string[],
+ * }} Scored
+ */
+
+/**
+ * @typedef {object} ScoreContext Extra facts the model should know about.
+ * @property {string[]} [matches] Match lines already in the briefing (results, fixtures).
  */
 
 export const TAGS = ['fichaje', 'rumor', 'lesion', 'lanzamiento', 'driver', 'bios', 'problema'];
@@ -19,46 +31,70 @@ const Entry = z.object({
   score: z.coerce.number().min(1).max(10),
   title_es: z.string().max(200).optional(),
   reason: z.string().max(200).default(''),
+  summary_es: z.string().max(500).default(''),
   tags: z.array(z.string()).default([]),
+  same_as: z.coerce.number().int().nullish(),
 });
+
+/** @param {Profile} profile @param {string} topic */
+const detailOf = (profile, topic) => profile.topics[topic]?.detail ?? 'reason';
 
 /**
  * @param {Profile} profile
  * @param {Set<string>} topics Topics present in this batch.
+ * @param {ScoreContext} [context]
  */
-export function systemPrompt(profile, topics) {
+export function systemPrompt(profile, topics, context = {}) {
   const who = profile.name || 'el usuario';
-  const interests = Object.entries(profile.topics)
-    .filter(([name]) => topics.has(name))
-    .map(([name, t]) => `- ${name} (${t.label}): ${t.interest.trim()}`)
-    .join('\n');
+  const present = Object.entries(profile.topics).filter(([name]) => topics.has(name));
+  const interests = present.map(([name, t]) => `- ${name} (${t.label}): ${t.interest.trim()}`).join('\n');
+  const summaryTopics = present.filter(([, t]) => t.detail === 'summary').map(([name]) => name);
+  const reasonTopics = present.filter(([, t]) => t.detail === 'reason').map(([name]) => name);
+
+  const extras = [];
+  if (reasonTopics.length > 0) {
+    extras.push(`- reason (solo temas ${reasonTopics.join(', ')}): por qué le importa a ${who}, en 12 palabras como mucho, concreto (nada de "noticia relevante").`);
+  }
+  if (summaryTopics.length > 0) {
+    extras.push(`- summary_es (solo temas ${summaryTopics.join(', ')}): 1 o 2 frases claras, 40 palabras como mucho: qué es exactamente y para qué le sirve a ${who}. Usa SOLO la información del titular y el resumen recibidos; no inventes cifras, nombres ni detalles. Si hay poca información, una frase corta.`);
+  }
+
+  const matches = context.matches?.length
+    ? `\nEstos partidos ya salen en el noticiero con su resultado o su fecha:\n${context.matches.map((m) => `- ${m}`).join('\n')}\nLas crónicas y previas de esos partidos puntúan 3 o menos, salvo que aporten algo nuevo (lesión, sanción, récord, polémica).\n`
+    : '';
 
   return `Eres el editor del noticiero personal de ${who}. Valoras noticias según SUS intereses, no según su importancia general.
 
 Intereses por tema:
 ${interests}
-
+${matches}
 Para cada noticia devuelve:
 - id y score: de 1 a 10, cuánto le interesa a ${who} según el interés de su tema. 10 = imprescindible hoy; 7 = merece estar en el noticiero; 4 o menos = no le interesa. Sé exigente: la mayoría deben puntuar bajo.
-Si score es 5 o menos, devuelve SOLO id y score. Si es 6 o más, añade además:
+- same_as: si cuenta LA MISMA historia que otra noticia de la lista (el mismo hecho, aunque el titular, el medio o el tema sean distintos), elige la más completa y concreta del grupo y en todas las demás pon same_as con el id de esa. La elegida no lleva same_as.
+
+Si score es 5 o menos, o la noticia lleva same_as, devuelve SOLO id, score y same_as (si aplica). Si es 6 o más, añade además:
 - title_es: titular en español de España, de 90 caracteres como mucho, fiel al original y sin añadir datos que no estén en la noticia.
-- reason: por qué le importa a ${who}, en 12 palabras como mucho.
+${extras.join('\n')}
 - tags: solo de esta lista y solo si aplican: ${TAGS.join(', ')}. "fichaje" solo si el fichaje está cerrado u oficial; si no, "rumor". "lesion" solo para lesiones confirmadas.
 
 Las señales (fuentes, oficial, puntos_hn) son orientativas: muchas fuentes suele significar que es relevante.
 Responde SOLO con JSON con esta forma exacta, con una entrada por cada noticia recibida (no te saltes ninguna):
-{"items":[{"id":0,"score":3},{"id":1,"score":8,"title_es":"...","reason":"...","tags":[]}]}`;
+{"items":[{"id":0,"score":3},{"id":1,"score":8,"title_es":"...","tags":[]},{"id":2,"score":7,"same_as":1}]}`;
 }
 
-/** @param {Candidate[]} batch */
-export function userPrompt(batch) {
+/**
+ * @param {Candidate[]} batch
+ * @param {Profile} profile
+ */
+export function userPrompt(batch, profile) {
   const lines = batch.map((c, id) =>
     JSON.stringify({
       id,
       tema: c.topic,
       titular: c.title,
       medio: c.publisher || c.sourceId,
-      resumen: c.summary ? c.summary.slice(0, 200) : undefined,
+      // Summary topics get more context so the model has something to summarise.
+      resumen: c.summary ? c.summary.slice(0, detailOf(profile, c.topic) === 'summary' ? 450 : 200) : undefined,
       fuentes: c.sources > 1 ? c.sources : undefined,
       oficial: c.official || undefined,
       puntos_hn: c.extra?.points ?? undefined,
@@ -90,13 +126,75 @@ export function parseReply(reply, size) {
   for (const raw of list) {
     const parsed = Entry.safeParse(raw);
     if (parsed.success && parsed.data.id >= 0 && parsed.data.id < size && !byId.has(parsed.data.id)) {
+      const sameAs = parsed.data.same_as;
       byId.set(parsed.data.id, {
         ...parsed.data,
+        same_as: sameAs != null && sameAs >= 0 && sameAs < size && sameAs !== parsed.data.id ? sameAs : null,
         tags: parsed.data.tags.filter((t) => TAGS.includes(t)),
       });
     }
   }
   return byId;
+}
+
+/**
+ * Follows same_as links to the story's representative. Broken links and cycles
+ * resolve to the item itself, so nothing is lost by a model mistake.
+ * @param {number} id
+ * @param {Map<number, z.infer<typeof Entry>>} byId
+ */
+export function representativeOf(id, byId) {
+  const seen = new Set([id]);
+  let current = id;
+  for (;;) {
+    const next = byId.get(current)?.same_as;
+    if (next == null || !byId.has(next)) return current;
+    if (seen.has(next)) return id; // cycle
+    seen.add(next);
+    current = next;
+  }
+}
+
+/**
+ * Applies one batch reply: duplicates fold into their representative, which
+ * inherits their outlets and official flag before the bonus is computed.
+ *
+ * @param {Candidate[]} batch
+ * @param {Map<number, z.infer<typeof Entry>>} byId
+ * @returns {Scored[]}
+ */
+export function applyReply(batch, byId) {
+  /** @type {Map<number, { outlets: Set<string>, official: boolean, merged: number }>} */
+  const groups = new Map();
+  batch.forEach((c, id) => {
+    const rep = representativeOf(id, byId);
+    const group = groups.get(rep) ?? { outlets: new Set(), official: false, merged: 0 };
+    // Each candidate already stands for `sources` outlets; keep them distinct by id.
+    for (let i = 0; i < c.sources; i++) group.outlets.add(`${id}:${i}`);
+    group.official ||= c.official;
+    if (rep !== id) group.merged++;
+    groups.set(rep, group);
+  });
+
+  /** @type {Scored[]} */
+  const scored = [];
+  for (const [rep, group] of groups) {
+    const c = batch[rep];
+    const entry = byId.get(rep);
+    const merged = { ...c, sources: group.outlets.size, official: group.official };
+    // An item the model skipped is treated as uninteresting rather than guessed.
+    const aiScore = entry ? entry.score : null;
+    scored.push({
+      ...merged,
+      aiScore,
+      score: aiScore == null ? 0 : Math.min(10, aiScore + bonus(merged)),
+      titleEs: entry?.title_es || c.title,
+      reason: entry?.reason ?? '',
+      summaryEs: entry?.summary_es ?? '',
+      tags: entry?.tags ?? [],
+    });
+  }
+  return scored;
 }
 
 /** @param {number} ms */
@@ -120,9 +218,10 @@ function chunk(list, size) {
  * @param {ProviderConfig} provider
  * @param {Candidate[]} candidates
  * @param {Profile} profile
- * @param {LlmContext & { sleepImpl?: (ms: number) => Promise<void> }} ctx
+ * @param {ScoreContext} context
+ * @param {LlmContext} ctx
  */
-async function scoreWith(provider, candidates, profile, ctx) {
+async function scoreWith(provider, candidates, profile, context, ctx) {
   const batches = chunk(candidates, provider.max_items_per_call);
   /** @type {Scored[]} */
   const scored = [];
@@ -131,8 +230,8 @@ async function scoreWith(provider, candidates, profile, ctx) {
     const { data: reply, finishReason } = await chatJson(
       provider,
       [
-        { role: 'system', content: systemPrompt(profile, new Set(batch.map((c) => c.topic))) },
-        { role: 'user', content: userPrompt(batch) },
+        { role: 'system', content: systemPrompt(profile, new Set(batch.map((c) => c.topic)), context) },
+        { role: 'user', content: userPrompt(batch, profile) },
       ],
       ctx,
     );
@@ -141,19 +240,7 @@ async function scoreWith(provider, candidates, profile, ctx) {
       const why = finishReason && finishReason !== 'stop' ? ` (finish_reason: ${finishReason})` : '';
       throw new Error(`Model answered only ${byId.size} of ${batch.length} items${why}`);
     }
-    batch.forEach((c, id) => {
-      const entry = byId.get(id);
-      // An item the model skipped is treated as uninteresting rather than guessed.
-      const aiScore = entry ? entry.score : null;
-      scored.push({
-        ...c,
-        aiScore,
-        score: aiScore == null ? 0 : Math.min(10, aiScore + bonus(c)),
-        titleEs: entry?.title_es || c.title,
-        reason: entry?.reason ?? '',
-        tags: entry?.tags ?? [],
-      });
-    });
+    scored.push(...applyReply(batch, byId));
   }
   return scored;
 }
@@ -163,6 +250,7 @@ async function scoreWith(provider, candidates, profile, ctx) {
  * @property {Scored[]} items
  * @property {string | null} model Provider name that worked, or null if none did.
  * @property {string[]} errors One line per provider that failed.
+ * @property {number} merged How many candidates were folded into another story.
  */
 
 /**
@@ -172,24 +260,26 @@ async function scoreWith(provider, candidates, profile, ctx) {
  * @param {Candidate[]} candidates
  * @param {Profile} profile
  * @param {string[]} chain Provider names, in order.
- * @param {LlmContext & { sleepImpl?: (ms: number) => Promise<void> }} [ctx]
+ * @param {LlmContext & { context?: ScoreContext }} [ctx]
  * @returns {Promise<ScoreResult>}
  */
 export async function scoreCandidates(candidates, profile, chain, ctx = {}) {
-  if (candidates.length === 0) return { items: [], model: null, errors: [] };
+  if (candidates.length === 0) return { items: [], model: null, errors: [], merged: 0 };
+  const { context = {}, ...llmCtx } = ctx;
   const errors = [];
   for (const name of chain) {
     const provider = profile.llm.providers[name];
     try {
-      const items = await scoreWith(provider, candidates, profile, ctx);
-      return { items, model: name, errors };
+      const items = await scoreWith(provider, candidates, profile, context, llmCtx);
+      return { items, model: name, errors, merged: candidates.length - items.length };
     } catch (error) {
       errors.push(`${name} (${provider.model}): ${errorMessage(error)}`);
     }
   }
   return {
-    items: candidates.map((c) => ({ ...c, aiScore: null, score: 0, titleEs: c.title, reason: '', tags: [] })),
+    items: candidates.map((c) => ({ ...c, aiScore: null, score: 0, titleEs: c.title, reason: '', summaryEs: '', tags: [] })),
     model: null,
     errors,
+    merged: 0,
   };
 }
