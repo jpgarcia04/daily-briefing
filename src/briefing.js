@@ -8,6 +8,7 @@ import { composeBriefing } from './pipeline/compose.js';
 
 /** @typedef {import('./config.js').Profile} Profile */
 /** @typedef {import('./config.js').Source} Source */
+/** @typedef {import('./pipeline/score.js').Scored} Scored */
 
 /**
  * @typedef {object} BriefingStats
@@ -16,6 +17,7 @@ import { composeBriefing } from './pipeline/compose.js';
  * @property {string[]} failedSources
  * @property {number} collected
  * @property {number} candidates
+ * @property {number} pooled Items scored earlier by the hourly checks.
  * @property {number} merged Candidates the AI folded into another story.
  * @property {number} matches
  * @property {number} selected
@@ -35,11 +37,13 @@ import { composeBriefing } from './pipeline/compose.js';
  * @param {NodeJS.ProcessEnv} [params.env]
  * @param {typeof fetch} [params.fetchImpl]
  * @param {Date} [params.now]
- * @param {Set<string>} [params.alreadySent] Keys already delivered (state, phase 4).
+ * @param {{ has: (key: string) => boolean }} [params.alreadySent] Keys to skip: delivered, read by the hourly checks or pooled.
+ * @param {Scored[]} [params.pool] Items the hourly checks already scored, waiting for this briefing.
+ * @param {string[]} [params.known] Stories already told (alerts, yesterday's briefing).
  * @param {(ms: number) => Promise<void>} [params.sleepImpl]
- * @returns {Promise<{ messages: string[], stats: BriefingStats, sentKeys: string[] }>}
+ * @returns {Promise<{ messages: string[], stats: BriefingStats, sentKeys: string[], sentTitles: string[], seenKeys: string[] }>}
  */
-export async function runBriefing({ profile, sources, env = process.env, fetchImpl, now = new Date(), alreadySent, sleepImpl }) {
+export async function runBriefing({ profile, sources, env = process.env, fetchImpl, now = new Date(), alreadySent, pool = [], known = [], sleepImpl }) {
   const results = await collectAll(sources, { env, fetchImpl });
   const failed = results.filter((r) => r.status === 'fail');
   const items = results.flatMap((r) => r.items);
@@ -49,10 +53,11 @@ export async function runBriefing({ profile, sources, env = process.env, fetchIm
     env,
     fetchImpl,
     sleepImpl,
-    context: { matches: matches.map((m) => m.title) },
+    context: { matches: matches.map((m) => m.title), known },
   });
-  const aiUsed = scored.model !== null;
-  const chosen = selectSections(scored.items, matches, profile, { aiUsed });
+  // Pooled items were scored earlier in the day: a failing model now does not ruin the briefing.
+  const aiUsed = scored.model !== null || pool.length > 0;
+  const chosen = selectSections([...pool, ...scored.items], matches, profile, { aiUsed });
   // If no model could score today, a second call would most likely fail too.
   const written = aiUsed
     ? await writeSummaries(chosen, profile, profile.llm.write ?? profile.llm.briefing, { env, fetchImpl, sleepImpl })
@@ -76,11 +81,15 @@ export async function runBriefing({ profile, sources, env = process.env, fetchIm
   return {
     messages,
     sentKeys: selected,
+    // What the AI read now, so the hourly checks after the briefing do not read it again.
+    seenKeys: scored.model ? candidates.flatMap((c) => c.memberKeys ?? [c.key]) : [],
+    sentTitles: sections.flatMap((s) => s.items.map((i) => i.titleEs || i.title)),
     stats: {
       sources: results.length,
       failedSources: failed.map((r) => `${r.source.id} (${r.error})`),
       collected: items.length,
       candidates: candidates.length,
+      pooled: pool.length,
       merged: scored.merged,
       matches: matches.length,
       selected: sections.reduce((n, s) => n + s.items.length + s.matches.length, 0),

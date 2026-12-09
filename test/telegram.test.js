@@ -51,3 +51,16 @@ test('HTML messages are measured as Telegram does: long link URLs do not count',
   assert.deepEqual(await sendMessage({ token: 't', chatId: 'c', text, parseMode: 'HTML', fetchImpl }), { messageId: 1 });
   await assert.rejects(sendMessage({ token: 't', chatId: 'c', text, fetchImpl }), /Telegram allows 4096/);
 });
+
+test('silent messages ask Telegram not to notify', async () => {
+  const { sendMessage } = await import('../src/telegram.js');
+  let body;
+  const fetchImpl = async (_url, init) => {
+    body = JSON.parse(init.body);
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 2 } }));
+  };
+  await sendMessage({ token: 't', chatId: 'c', text: 'hola', silent: true, fetchImpl });
+  assert.equal(body.disable_notification, true);
+  await sendMessage({ token: 't', chatId: 'c', text: 'hola', fetchImpl });
+  assert.equal(body.disable_notification, undefined);
+});

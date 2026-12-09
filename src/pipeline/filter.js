@@ -119,7 +119,7 @@ export function objectiveScore(item, outlets, now, maxAgeHours) {
  *
  * @param {Item[]} items
  * @param {Profile} profile
- * @param {{ now?: number, alreadySent?: Set<string> }} [options]
+ * @param {{ now?: number, alreadySent?: { has: (key: string) => boolean } }} [options]
  * @returns {{ candidates: Candidate[], matches: Item[] }}
  */
 export function prefilter(items, profile, { now = Date.now(), alreadySent = new Set() } = {}) {

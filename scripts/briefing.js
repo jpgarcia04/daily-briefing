@@ -1,22 +1,25 @@
 // @ts-check
-// Builds the briefing and sends it to Telegram.
+// Alfred's entry point: the daily briefing and the hourly check, sent to Telegram.
 // Logs only counts and names: workflow logs are public in a public repo.
 //
 // Usage: node scripts/briefing.js [options]
 //   --profile path   profile YAML (default: config/profile.example.yaml)
 //   --sources path   sources YAML (default: config/sources.example.yaml)
 //   --state path     state JSON; without it nothing is remembered
-//   --mode m         preview   send, do not touch the state (default)
-//                    daily     send now and record it in the state
-//                    scheduled like daily, but only if it is due (time and not sent today)
+//   --mode m         preview   briefing now, do not touch the state (default)
+//                    daily     briefing now, recorded in the state
+//                    hourly    hourly check now: send what is worth seeing, pool the rest
+//                    scheduled the briefing if it is due (time and not sent today), else the hourly check
 //   --status path    public status file refreshed every few weeks (keeps the cron alive)
 //   --dry-run        write the messages to out/briefing.html instead of sending (local only)
 import { mkdir, writeFile, appendFile, readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { loadProfile, loadSources, checkTopics } from '../src/config.js';
 import { runBriefing } from '../src/briefing.js';
+import { runHourly } from '../src/hourly.js';
+import { poolForBriefing } from '../src/pipeline/pool.js';
 import { readTelegramConfig, sendMessage } from '../src/telegram.js';
-import { loadState, saveState, prune, recordSent, emptyState } from '../src/state.js';
+import { loadState, saveState, prune, recordSent, recordSeen, recordStories, emptyState, skipSet } from '../src/state.js';
 import { shouldSendBriefing, localParts } from '../src/schedule.js';
 
 const STATUS_REFRESH_DAYS = 20;
@@ -61,15 +64,18 @@ async function refreshStatus(path, status, now) {
 
 try {
   const mode = values.mode;
-  if (!['preview', 'daily', 'scheduled'].includes(mode)) throw new Error(`Unknown --mode ${mode}`);
+  if (!['preview', 'daily', 'hourly', 'scheduled'].includes(mode)) throw new Error(`Unknown --mode ${mode}`);
   if (mode !== 'preview' && !values.state) throw new Error(`--mode ${mode} needs --state`);
 
   const now = new Date();
   const profile = await loadProfile(values.profile);
   const sources = await loadSources(values.sources);
   checkTopics(profile, sources);
-  const state = values.state ? prune(await loadState(values.state), now) : emptyState();
+  let state = values.state ? prune(await loadState(values.state), now) : emptyState();
+  const save = mode !== 'preview' && values.state;
+  const { date: today } = localParts(now, profile.timezone);
 
+  let task = mode === 'hourly' ? 'hourly' : 'briefing';
   if (mode === 'scheduled') {
     const decision = shouldSendBriefing({
       now,
@@ -77,33 +83,77 @@ try {
       briefingTime: profile.briefing_time,
       lastBriefing: state.lastBriefing,
     });
-    await summary(`Programado: ${decision.send ? 'toca enviar' : 'no toca'} (${decision.reason})`);
-    if (!decision.send) process.exit(0);
+    task = decision.send ? 'briefing' : 'hourly';
+    await summary(`Programado: ${decision.send ? 'toca el noticiero' : 'revisión de cada hora'} (${decision.reason})`);
   }
 
   const telegram = values['dry-run'] ? null : readTelegramConfig(); // fail fast, before spending AI quota
-  const { messages, stats, sentKeys } = await runBriefing({
-    profile,
-    sources,
-    now,
-    alreadySent: new Set(Object.keys(state.sent)),
-  });
 
-  await summary(
-    [
-      `## Noticiero (${mode})`,
-      '',
-      `- Fuentes: ${stats.sources} (${stats.failedSources.length} con fallo)`,
-      `- Noticias recogidas: ${stats.collected}`,
-      `- Candidatas para la IA: ${stats.candidates} · partidos: ${stats.matches}`,
-      `- Modelo: ${stats.model ?? 'ninguno (sin IA)'} · historias repetidas fusionadas: ${stats.merged}`,
-      `- Seleccionadas: ${stats.selected} · mensajes: ${stats.messages}`,
-      `- Resúmenes largos: ${stats.summaries.written} de ${stats.summaries.items} (${stats.summaries.models.join(', ') || 'ninguno'}) · repetidas quitadas: ${stats.summaries.dropped} · páginas leídas: ${stats.summaries.pagesRead} · bloqueadas por robots.txt: ${stats.summaries.blocked}`,
-      ...stats.llmErrors.map((e) => `- ⚠️ IA: ${e}`),
-      ...stats.failedSources.map((f) => `- ❌ ${f}`),
-      '',
-    ].join('\n'),
-  );
+  /** @type {string[]} */
+  let messages;
+  let silent = false;
+  /** @type {Record<string, unknown>} */
+  let status;
+
+  if (task === 'hourly') {
+    const result = await runHourly({ profile, sources, state, now });
+    const { stats } = result;
+    messages = result.messages;
+    silent = result.silent;
+    status = { sources: stats.sources, failedSources: stats.failedSources.length, model: stats.model };
+    await summary(
+      [
+        `## Revisión de cada hora`,
+        '',
+        `- Fuentes: ${stats.sources} (${stats.failedSources.length} con fallo) · noticias recogidas: ${stats.collected}`,
+        `- Nuevas para la IA: ${stats.fresh} · modelo: ${stats.model ?? 'ninguno'}`,
+        `- Para ahora: ${stats.alerted}${stats.alerted ? (stats.loud ? ' (con sonido)' : ' (en silencio)') : ''} · guardadas para el noticiero: ${stats.pooled}`,
+        ...(stats.skipped ? [`- Sin aviso: ${stats.skipped}`] : []),
+        ...stats.llmErrors.map((e) => `- ⚠️ IA: ${e}`),
+        ...stats.failedSources.map((f) => `- ❌ ${f}`),
+        '',
+      ].join('\n'),
+    );
+    state = recordSeen(state, result.seenKeys, now);
+    state = { ...state, pool: { ...state.pool, ...result.pool } };
+    if (messages.length > 0) {
+      state = recordStories(recordSent(state, result.alertedKeys, now), result.alertedTitles, now);
+      const count = (state.alerts.date === today ? state.alerts.count : 0) + messages.length;
+      state = { ...state, alerts: { date: today, count } };
+      for (const key of result.alertedKeys) delete state.pool[key];
+    }
+  } else {
+    const pool = poolForBriefing(state.pool, profile, now);
+    const result = await runBriefing({
+      profile,
+      sources,
+      now,
+      pool,
+      known: state.recent.map((r) => r.title),
+      alreadySent: skipSet(state),
+    });
+    const { stats } = result;
+    messages = result.messages;
+    status = { lastBriefing: now.toISOString(), sources: stats.sources, failedSources: stats.failedSources.length, model: stats.model, selected: stats.selected };
+    await summary(
+      [
+        `## Noticiero (${mode})`,
+        '',
+        `- Fuentes: ${stats.sources} (${stats.failedSources.length} con fallo)`,
+        `- Noticias recogidas: ${stats.collected}`,
+        `- Ya puntuadas durante el día: ${stats.pooled} · candidatas nuevas para la IA: ${stats.candidates} · partidos: ${stats.matches}`,
+        `- Modelo: ${stats.model ?? 'ninguno'} · historias repetidas fusionadas: ${stats.merged}`,
+        `- Seleccionadas: ${stats.selected} · mensajes: ${stats.messages}`,
+        `- Resúmenes largos: ${stats.summaries.written} de ${stats.summaries.items} (${stats.summaries.models.join(', ') || 'ninguno'}) · repetidas quitadas: ${stats.summaries.dropped} · páginas leídas: ${stats.summaries.pagesRead} · bloqueadas por robots.txt: ${stats.summaries.blocked}`,
+        ...stats.llmErrors.map((e) => `- ⚠️ IA: ${e}`),
+        ...stats.failedSources.map((f) => `- ❌ ${f}`),
+        '',
+      ].join('\n'),
+    );
+    // The briefing considers the whole pool: what it did not pick is not carried over.
+    state = recordStories(recordSeen(recordSent(state, result.sentKeys, now), result.seenKeys, now), result.sentTitles, now);
+    state = { ...state, pool: {}, lastBriefing: today };
+  }
 
   if (!telegram) {
     await mkdir('out', { recursive: true });
@@ -113,29 +163,18 @@ try {
   }
 
   for (const text of messages) {
-    await sendMessage({ ...telegram, text, parseMode: 'HTML' });
+    await sendMessage({ ...telegram, text, parseMode: 'HTML', silent });
   }
   console.log(`Sent ${messages.length} message(s).`);
 
   // Only remember what was actually delivered: if sending failed we never get here.
-  if (mode !== 'preview' && values.state) {
-    const { date: today } = localParts(now, profile.timezone);
-    await saveState(values.state, { ...recordSent(state, sentKeys, now), lastBriefing: today });
-    console.log(`State updated: ${sentKeys.length} new key(s), ${Object.keys(state.sent).length + sentKeys.length} total.`);
+  if (save) {
+    await saveState(values.state, state);
+    console.log(`State saved: ${Object.keys(state.sent).length} sent, ${Object.keys(state.seen).length} read, ${Object.keys(state.pool).length} pooled.`);
   }
 
   if (values.status) {
-    const written = await refreshStatus(
-      values.status,
-      {
-        lastBriefing: now.toISOString(),
-        sources: stats.sources,
-        failedSources: stats.failedSources.length,
-        model: stats.model,
-        selected: stats.selected,
-      },
-      now,
-    );
+    const written = await refreshStatus(values.status, status, now);
     if (written) console.log('Status file refreshed.');
   }
 } catch (error) {

@@ -16,7 +16,12 @@ export function escapeHtml(text) {
  * answer with HTML entities (&#39;), which would otherwise show up literally.
  * @param {string} text
  */
-const plain = (text) => escapeHtml(decodeEntities(text));
+const plain = (text) => {
+  // Some feeds double-encode (&amp;#34;): decode until nothing changes, at most twice.
+  let decoded = decodeEntities(text);
+  if (/&(#\d+|#x[0-9a-f]+|[a-z]+);/i.test(decoded)) decoded = decodeEntities(decoded);
+  return escapeHtml(decoded);
+};
 
 /** @param {string} url */
 const escapeAttr = (url) => escapeHtml(url).replace(/"/g, '&quot;');
@@ -46,13 +51,31 @@ function sectionBlocks(section) {
   for (const match of section.matches) {
     blocks.push(`• ${plain(match.title)}`);
   }
-  for (const item of section.items) {
-    const title = plain(item.titleEs || item.title);
-    const linked = item.url ? `<a href="${escapeAttr(item.url)}">${title}</a>` : title;
-    const publisher = item.publisher ? ` <i>(${plain(item.publisher)})</i>` : '';
-    blocks.push(`• ${linked}${publisher}${detailLine(item, section.topic.detail)}`);
-  }
+  for (const item of section.items) blocks.push(`• ${itemLine(item, section.topic.detail)}`);
   return blocks;
+}
+
+/**
+ * Linked headline, outlet and the line under it.
+ * @param {import('./score.js').Scored} item
+ * @param {'none' | 'reason' | 'summary'} detail
+ */
+function itemLine(item, detail) {
+  const title = plain(item.titleEs || item.title);
+  const linked = item.url ? `<a href="${escapeAttr(item.url)}">${title}</a>` : title;
+  const publisher = item.publisher ? ` <i>(${plain(item.publisher)})</i>` : '';
+  return `${linked}${publisher}${detailLine(item, detail)}`;
+}
+
+/**
+ * The message of an hourly check: what is worth seeing now, by section like the briefing.
+ * @param {Section[]} sections
+ * @param {{ now: Date, timeZone: string }} options
+ * @returns {string[]}
+ */
+export function composeAlert(sections, { now, timeZone }) {
+  const time = new Intl.DateTimeFormat('es-ES', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now);
+  return splitMessages([`🔔 <b>Para ahora</b> · ${escapeHtml(time)}`, ...sections.map((s) => sectionBlocks(s).join('\n'))]);
 }
 
 /**

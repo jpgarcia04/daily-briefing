@@ -110,3 +110,9 @@ test('entities from feeds or model replies are shown as characters, never litera
   assert.match(message, />Raphinha: "Fantástico" &amp; más<\/a> <i>\(A &amp; B\)<\/i>/);
   assert.match(message, /Versión 'Lithium' &lt;b&gt;ya&lt;\/b&gt;/);
 });
+
+test('double-encoded entities are decoded too', () => {
+  const entry = scored({ topic: 'ai', score: 9, titleEs: 'Agentes &amp;#34;Minis&amp;#34;' });
+  const [message] = composeBriefing(selectSections([entry], [], profile, { aiUsed: true }), { now: NOW, timeZone: 'Europe/Madrid' });
+  assert.match(message, />Agentes "Minis"<\/a>/);
+});

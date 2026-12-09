@@ -1,8 +1,9 @@
 # daily-briefing
 
 **Alfred** es un mayordomo de noticias para Telegram que funciona sin servidor: corre en GitHub Actions,
-lee tus fuentes (RSS, Google News, Hacker News, GitHub, resultados de fútbol), una IA gratuita elige lo que
-te interesa según tu perfil y te manda un noticiero al día con un resumen de cada noticia.
+lee tus fuentes (RSS, Google News, Hacker News, GitHub, resultados de fútbol) cada hora, una IA gratuita
+elige lo que te interesa según tu perfil y te manda un noticiero al día con un resumen de cada noticia. Lo que
+merece verse antes, te lo manda en cuanto sale.
 
 Así se ve (ejemplo inventado):
 
@@ -21,14 +22,25 @@ Así se ve (ejemplo inventado):
 
 ## Cómo funciona
 
-1. **Recoge** unas 3.000 noticias de todas las fuentes del catálogo.
-2. **Filtra sin IA**: quita lo viejo, lo ya enviado y las duplicadas, y deja unas 40 candidatas por tema.
-3. **Puntúa con IA** (una llamada): de 1 a 10 según tu interés en cada tema, y agrupa las que cuentan la misma historia.
-4. **Resume con IA** (otra llamada) solo las elegidas, con el texto completo del artículo cuando lo hay
-   (del RSS o de la página, si su `robots.txt` lo permite).
-5. **Compone** el mensaje con una plantilla fija y lo manda por Telegram.
+**Cada hora** (revisión):
 
-Si la IA falla, el noticiero sale igual, ordenado solo por señales objetivas, y lo avisa.
+1. **Recoge** unas 3.000 noticias de todas las fuentes del catálogo y se queda con las nuevas: las que no ha
+   leído, enviado ni guardado ya.
+2. **Filtra sin IA**: quita lo viejo y las duplicadas.
+3. **Puntúa con IA** (una llamada): de 1 a 10 según tu interés en cada tema. Agrupa las que cuentan la misma
+   historia y baja la nota de las que repiten algo que ya te contó.
+4. Lo que llega a la nota de aviso (8,5 por defecto; cada tema puede pedir más con `alert_min_score`) y salió hace menos de 3 horas, **te lo manda ya**, con
+   resumen. Lo urgente (un driver, una BIOS, un fichaje cerrado...) suena; lo demás llega en silencio. Entre las
+   23:00 y las 9:00 no manda nada.
+5. Lo demás que podría entrar en el noticiero **lo guarda** en tu repo de datos.
+
+**A las 13:00** (noticiero): junta lo guardado durante el día con lo que acaba de salir, elige lo mejor de cada
+tema, **escribe los resúmenes** con el texto completo del artículo cuando lo hay (del RSS o de la página, si su
+`robots.txt` lo permite), quita las historias repetidas y lo manda con una plantilla fija. Nunca repite lo que
+ya te mandó.
+
+Si la IA falla a esa hora, el noticiero sale igual con lo que ya se puntuó durante el día; si no hay nada,
+ordenado solo por señales objetivas, y lo avisa.
 
 ### Dos repos: el motor y tus datos
 
@@ -44,7 +56,7 @@ Los logs de Actions de un repo público los puede ver cualquiera, así que Alfre
 
 | Workflow | Cuándo | Qué hace |
 |---|---|---|
-| Noticiero | cada día a las 13:00 (Madrid) y a mano | arma y manda el noticiero. A mano: `preview` no apunta nada; `daily` cuenta como el de hoy |
+| Alfred | cada hora y a mano | la primera ejecución pasadas las 13:00 (Madrid) manda el noticiero; las demás son la revisión de cada hora. A mano: `preview` manda el noticiero sin apuntar nada, `daily` cuenta como el de hoy y `hourly` hace la revisión ya |
 | Comprobar fuentes | a mano, y en los PR que tocan fuentes | prueba que cada fuente responde |
 | Hola de Alfred | a mano | manda un "hola" de prueba |
 | CI | push y PR | `npm test` |
@@ -112,7 +124,7 @@ En Settings → Secrets and variables → Actions → *New repository secret*:
 ### 7. Pruébalo
 
 En **Actions**: primero *Hola de Alfred* (te debe llegar un "hola"), luego *Comprobar fuentes* y por último
-*Noticiero* con `preview`. A partir de ahí sale solo cada día.
+*Alfred* con `preview`. A partir de ahí funciona solo.
 
 ## Personalízalo
 
@@ -133,8 +145,20 @@ Cada tema es una sección del mensaje, en el orden en que aparecen:
 | `prefilter_cap` | candidatas por tema que ve la IA | 40 |
 | `always_tags`, `always_max` | etiquetas que entran aunque no lleguen a la nota (p. ej. `fichaje`, `lesion`), con un máximo diario | `[]`, 2 |
 
-La hora va en `briefing_time`, pero el workflow solo se despierta a las horas de su `cron` (en UTC) en
-`.github/workflows/briefing.yml`: si cambias la hora, cambia también el cron.
+La hora del noticiero va en `briefing_time`. El workflow corre cada hora y la primera ejecución pasada esa
+hora lo manda.
+
+Los avisos de cada hora se ajustan en `alerts`:
+
+| Campo | Qué hace | Por defecto |
+|---|---|---|
+| `enabled` | mandar avisos (si no, solo guarda para el noticiero) | `true` |
+| `min_score` | nota mínima para mandarlo ya | 8,5 |
+| `max_items_per_topic` | máximo por sección en cada aviso; el resto espera al noticiero | 2 |
+| `max_age_hours` | lo más viejo va al noticiero | 3 |
+| `quiet_hours` | horas sin avisos, `[desde, hasta]` | `["23:00", "09:00"]` |
+| `max_per_day` | límite de seguridad de mensajes al día | 10 |
+| `loud_tags`, `loud_min_score` | con una de esas etiquetas y esa nota, el aviso suena | driver, bios, problema, fichaje, lesion, lanzamiento; 9 |
 
 En `llm` se elige el orden de los modelos (`briefing` para puntuar y `write` para resumir). Si uno falla,
 se prueba el siguiente.
@@ -156,8 +180,9 @@ Prueba tus fuentes con *Comprobar fuentes* antes de usarlas.
 
 ## Límites y costes
 
-Todo funciona con planes gratuitos. Un noticiero diario usa 2 llamadas a Gemini, muy por debajo del límite
-diario del plan gratis, y unos pocos minutos de Actions, que en un repo público no cuentan. Google News no tiene
+Todo funciona con planes gratuitos. La revisión de cada hora usa una llamada a Gemini cuando hay algo nuevo (y
+otra cuando manda un aviso) y el noticiero dos: unas 30 al día, muy por debajo del límite diario del plan gratis.
+Son unos 2 minutos de Actions por hora, que en un repo público no cuentan. Google News no tiene
 API oficial: Alfred le pide los feeds de uno en uno y con pausas para no saturarlo.
 
 ## Desarrollo

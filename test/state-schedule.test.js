@@ -70,3 +70,27 @@ test('sent news are skipped but the next match keeps showing until played', () =
   assert.equal(candidates.length, 0);
   assert.deepEqual(matches.map((m) => m.key), ['football-data:7:next']);
 });
+
+test('version 1 state files are upgraded; seen, pool and recent age out', async () => {
+  const dir = await tmp();
+  const v1 = join(dir, 'v1.json');
+  await writeFile(v1, JSON.stringify({ version: 1, lastBriefing: '2026-12-08', sent: { a: '2026-12-08T12:00:00Z' } }));
+  const state = await loadState(v1);
+  assert.deepEqual(state, { ...emptyState(), lastBriefing: '2026-12-08', sent: { a: '2026-12-08T12:00:00Z' } });
+
+  const now = new Date('2026-12-09T12:00:00Z');
+  const days = (n) => new Date(now.getTime() - n * 86_400_000).toISOString();
+  const pruned = prune({
+    ...emptyState(),
+    seen: { old: days(5), fresh: days(1) },
+    pool: { old: { scoredAt: days(3) }, fresh: { scoredAt: days(0.5) } },
+    recent: [{ title: 'old', at: days(2) }, { title: 'fresh', at: days(0.5) }],
+  }, now);
+  assert.deepEqual(Object.keys(pruned.seen), ['fresh']);
+  assert.deepEqual(Object.keys(pruned.pool), ['fresh']);
+  assert.deepEqual(pruned.recent.map((r) => r.title), ['fresh']);
+
+  const path = join(dir, 'v2.json');
+  await saveState(path, pruned);
+  assert.deepEqual(await loadState(path), pruned);
+});
