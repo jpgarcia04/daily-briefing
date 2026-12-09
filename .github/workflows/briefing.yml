@@ -3,7 +3,7 @@ name: Alfred
 on:
   schedule:
     # Every hour. Each run decides: the first run past 13:00 Madrid (summer or
-    # winter) sends the daily briefing; every other run is the hourly check, which
+    # winter) sends the daily briefing; every other run is the hourly check, which 
     # sends what is worth seeing now and keeps the rest for the briefing.
     # Minute 7 avoids the top-of-the-hour rush, when Actions delays crons most.
     - cron: '7 * * * *'
