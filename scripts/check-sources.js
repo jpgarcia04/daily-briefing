@@ -5,72 +5,9 @@
 // Usage: node scripts/check-sources.js [path/to/sources.yaml]
 import { appendFile } from 'node:fs/promises';
 import { loadSources } from '../src/config.js';
-import { fetchSource, NotImplementedError } from '../src/sources/index.js';
+import { collectAll } from '../src/collect.js';
 
-const CONCURRENCY = 6;
 const path = process.argv[2] ?? 'config/sources.example.yaml';
-
-/**
- * @typedef {object} Result
- * @property {import('../src/config.js').Source} source
- * @property {'ok' | 'empty' | 'fail' | 'skipped'} status
- * @property {number} items
- * @property {number | null} newestAgeHours
- * @property {number} ms
- * @property {string} [error]
- */
-
-/**
- * @param {import('../src/config.js').Source} source
- * @returns {Promise<Result>}
- */
-async function check(source) {
-  const start = performance.now();
-  try {
-    const items = await fetchSource(source, { env: process.env });
-    const newest = items
-      .map((i) => i.publishedAt?.getTime() ?? 0)
-      .reduce((a, b) => Math.max(a, b), 0);
-    return {
-      source,
-      status: items.length > 0 ? 'ok' : 'empty',
-      items: items.length,
-      newestAgeHours: newest ? (Date.now() - newest) / 3_600_000 : null,
-      ms: performance.now() - start,
-    };
-  } catch (error) {
-    const message = error instanceof Error ? (error.cause instanceof Error ? `${error.message}: ${error.cause.message}` : error.message) : String(error);
-    return {
-      source,
-      status: error instanceof NotImplementedError ? 'skipped' : 'fail',
-      items: 0,
-      newestAgeHours: null,
-      ms: performance.now() - start,
-      error: message,
-    };
-  }
-}
-
-/**
- * Runs `task` over `list` with at most `limit` in flight. Never rejects.
- * @template T, R
- * @param {T[]} list
- * @param {number} limit
- * @param {(item: T) => Promise<R>} task
- */
-async function pool(list, limit, task) {
-  /** @type {R[]} */
-  const results = new Array(list.length);
-  let next = 0;
-  const workers = Array.from({ length: Math.min(limit, list.length) }, async () => {
-    while (next < list.length) {
-      const index = next++;
-      results[index] = await task(list[index]);
-    }
-  });
-  await Promise.all(workers);
-  return results;
-}
 
 /** @param {number | null} hours */
 function age(hours) {
@@ -82,21 +19,21 @@ function age(hours) {
 
 const ICON = { ok: '✅', empty: '⚠️', fail: '❌', skipped: '⏭️' };
 
-const sources = (await loadSources(path)).filter((s) => s.enabled);
-const results = await pool(sources, CONCURRENCY, check);
+const results = await collectAll(await loadSources(path), { env: process.env });
 
-const rows = results.map((r) =>
-  [
+const rows = results.map((r) => {
+  const newest = r.items.map((i) => i.publishedAt?.getTime() ?? 0).reduce((a, b) => Math.max(a, b), 0);
+  return [
     `${ICON[r.status]} ${r.status}`,
     r.source.id,
     r.source.type,
     r.source.topic,
-    String(r.items),
-    age(r.newestAgeHours),
+    String(r.items.length),
+    age(newest ? (Date.now() - newest) / 3_600_000 : null),
     `${Math.round(r.ms)} ms`,
     (r.error ?? '').replaceAll('|', '/'),
-  ].join(' | '),
-);
+  ].join(' | ');
+});
 
 const counts = Object.fromEntries(
   ['ok', 'empty', 'fail', 'skipped'].map((s) => [s, results.filter((r) => r.status === s).length]),

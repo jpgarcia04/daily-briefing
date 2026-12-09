@@ -1,0 +1,124 @@
+// @ts-check
+
+/** @typedef {import('./select.js').Section} Section */
+
+export const TELEGRAM_LIMIT = 4096;
+const SAFE_LIMIT = 4000; // a little margin under Telegram's limit
+
+/** @param {string} text */
+export function escapeHtml(text) {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/** @param {string} url */
+const escapeAttr = (url) => escapeHtml(url).replace(/"/g, '&quot;');
+
+/** Length Telegram counts: the text after parsing entities, not the HTML. @param {string} html */
+export function visibleLength(html) {
+  return html
+    .replace(/<[^>]+>/g, '')
+    .replace(/&(amp|lt|gt|quot);/g, '_').length;
+}
+
+/**
+ * @param {Date} date
+ * @param {string} timeZone
+ * @param {string} name
+ */
+function header(date, timeZone, name) {
+  const hour = Number(new Intl.DateTimeFormat('es-ES', { timeZone, hour: 'numeric', hour12: false }).format(date));
+  const greeting = hour < 13 ? 'Buenos días' : hour < 21 ? 'Buenas tardes' : 'Buenas noches';
+  const day = new Intl.DateTimeFormat('es-ES', { timeZone, weekday: 'long', day: 'numeric', month: 'long' })
+    .format(date)
+    .replace(',', '');
+  return `🎩 <b>${greeting}${name ? `, ${escapeHtml(name)}` : ''}.</b> Tu noticiero del ${escapeHtml(day)}.`;
+}
+
+/**
+ * @param {Section} section
+ * @returns {string[]} One block per line group (section title, then each entry).
+ */
+function sectionBlocks(section) {
+  const blocks = [`${section.topic.emoji} <b>${escapeHtml(section.topic.label)}</b>`];
+  for (const match of section.matches) {
+    blocks.push(`• ${escapeHtml(match.title)}`);
+  }
+  for (const item of section.items) {
+    const title = escapeHtml(item.titleEs || item.title);
+    const linked = item.url ? `<a href="${escapeAttr(item.url)}">${title}</a>` : title;
+    const publisher = item.publisher ? ` <i>(${escapeHtml(item.publisher)})</i>` : '';
+    const reason = item.reason ? `\n   ↳ ${escapeHtml(item.reason)}` : '';
+    blocks.push(`• ${linked}${publisher}${reason}`);
+  }
+  return blocks;
+}
+
+/**
+ * @typedef {object} ComposeOptions
+ * @property {Date} now
+ * @property {string} timeZone
+ * @property {string} [name]
+ * @property {string[]} [failedSources] Source ids that failed today.
+ * @property {string | null} [noAiReason] Set when no AI provider worked.
+ */
+
+/**
+ * Builds the briefing as one or more Telegram HTML messages, each under the limit.
+ * Splits only between entries, never inside one.
+ *
+ * @param {Section[]} sections
+ * @param {ComposeOptions} options
+ * @returns {string[]}
+ */
+export function composeBriefing(sections, { now, timeZone, name, failedSources = [], noAiReason = null }) {
+  /** @type {string[]} Paragraphs separated by a blank line; entries inside a section by a newline. */
+  const parts = [header(now, timeZone, name ?? '')];
+
+  if (noAiReason) {
+    parts.push(`⚠️ Hoy sin IA (${escapeHtml(noAiReason)}): ordenado solo por señales y con los titulares originales.`);
+  }
+  if (sections.length === 0) {
+    parts.push('Hoy no hay nada que pase tus filtros. Disfruta del día. 🙂');
+  }
+  for (const section of sections) {
+    parts.push(sectionBlocks(section).join('\n'));
+  }
+  if (failedSources.length > 0) {
+    parts.push(`⚠️ <b>Fuentes con problemas:</b> ${escapeHtml(failedSources.join(', '))}`);
+  }
+
+  return splitMessages(parts);
+}
+
+/**
+ * Packs paragraphs into messages under the limit. A paragraph that does not fit
+ * on its own is split by lines.
+ * @param {string[]} parts
+ * @returns {string[]}
+ */
+export function splitMessages(parts) {
+  /** @type {string[]} */
+  const messages = [];
+  let current = '';
+
+  /** @param {string} piece @param {string} separator */
+  const add = (piece, separator) => {
+    const candidate = current ? `${current}${separator}${piece}` : piece;
+    if (visibleLength(candidate) <= SAFE_LIMIT) {
+      current = candidate;
+    } else {
+      if (current) messages.push(current);
+      current = piece;
+    }
+  };
+
+  for (const part of parts) {
+    if (visibleLength(part) <= SAFE_LIMIT) {
+      add(part, '\n\n');
+    } else {
+      part.split('\n').forEach((line, i) => add(line, i === 0 ? '\n\n' : '\n'));
+    }
+  }
+  if (current) messages.push(current);
+  return messages;
+}

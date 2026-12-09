@@ -1,0 +1,91 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { selectSections } from '../src/pipeline/select.js';
+import { composeBriefing, splitMessages, visibleLength, escapeHtml } from '../src/pipeline/compose.js';
+import { NOW, hoursAgo, profile, candidate, item } from './helpers/fixtures.js';
+
+const scored = (overrides) => {
+  const c = candidate(overrides);
+  return { aiScore: overrides.score ?? 5, titleEs: c.title, reason: '', tags: [], ...c, score: overrides.score ?? 5, ...overrides };
+};
+
+test('with AI: threshold, max per topic and best first', () => {
+  const items = [
+    scored({ topic: 'ai', score: 7 }),
+    scored({ topic: 'ai', score: 9.5 }),
+    scored({ topic: 'ai', score: 8 }),
+    scored({ topic: 'ai', score: 6.9 }),
+    scored({ topic: 'politics', score: 8.5 }), // under 9
+  ];
+  const sections = selectSections(items, [], profile, { aiUsed: true });
+  assert.deepEqual(sections.map((s) => s.name), ['ai']);
+  assert.deepEqual(sections[0].items.map((i) => i.score), [9.5, 8]); // max 2
+});
+
+test('always tags pass under the threshold, up to always_max', () => {
+  const items = [
+    scored({ topic: 'football', score: 3, tags: ['lesion'] }),
+    scored({ topic: 'football', score: 4, tags: ['fichaje'] }),
+    scored({ topic: 'football', score: 8 }),
+    scored({ topic: 'football', score: 2, tags: ['rumor'] }),
+  ];
+  const [football] = selectSections(items, [], profile, { aiUsed: true });
+  assert.deepEqual(football.items.map((i) => [i.score, i.tags[0]]), [[8, undefined], [4, 'fichaje']]);
+});
+
+test('items the model skipped never pass', () => {
+  const items = [scored({ topic: 'ai', score: 10, aiScore: null })];
+  assert.deepEqual(selectSections(items, [], profile, { aiUsed: true }), []);
+});
+
+test('without AI: top 2 by objective signals and strict topics stay silent', () => {
+  const items = [
+    scored({ topic: 'ai', objective: 1 }),
+    scored({ topic: 'ai', objective: 5 }),
+    scored({ topic: 'ai', objective: 3 }),
+    scored({ topic: 'politics', objective: 9 }),
+  ];
+  const sections = selectSections(items, [], profile, { aiUsed: false });
+  assert.deepEqual(sections.map((s) => s.name), ['ai']);
+  assert.deepEqual(sections[0].items.map((i) => i.objective), [5, 3]);
+});
+
+test('matches come first in their section, result before next match', () => {
+  const next = item({ topic: 'football', title: 'Próximo partido: Barça - Madrid', extra: { kind: 'next' }, publishedAt: new Date(NOW.getTime() + 86_400_000) });
+  const last = item({ topic: 'football', title: 'Resultado: Barça 2-1 City', extra: { kind: 'last' }, publishedAt: hoursAgo(15) });
+  const [football] = selectSections([], [next, last], profile, { aiUsed: true });
+  assert.deepEqual(football.matches.map((m) => m.extra.kind), ['last', 'next']);
+});
+
+test('compose: header, escaped links, reasons, publisher and failed sources', () => {
+  const sections = selectSections(
+    [scored({ topic: 'ai', score: 9, titleEs: 'GPT-6 <ya> & más', url: 'https://x.test/a?b=1&c="2"', reason: 'Lanzamiento grande', publisher: 'OpenAI' })],
+    [],
+    profile,
+    { aiUsed: true },
+  );
+  const [message, ...rest] = composeBriefing(sections, { now: NOW, timeZone: 'Europe/Madrid', name: 'JP', failedSources: ['sport'] });
+  assert.equal(rest.length, 0);
+  assert.match(message, /^🎩 <b>Buenas tardes, JP\.<\/b> Tu noticiero del miércoles 9 de diciembre\./);
+  assert.match(message, /🤖 <b>IA<\/b>\n• <a href="https:\/\/x\.test\/a\?b=1&amp;c=&quot;2&quot;">GPT-6 &lt;ya&gt; &amp; más<\/a> <i>\(OpenAI\)<\/i>\n   ↳ Lanzamiento grande/);
+  assert.match(message, /⚠️ <b>Fuentes con problemas:<\/b> sport$/);
+});
+
+test('compose: empty day and no-AI notice', () => {
+  const [message] = composeBriefing([], { now: NOW, timeZone: 'Europe/Madrid', noAiReason: 'cuota agotada' });
+  assert.match(message, /Hoy sin IA \(cuota agotada\)/);
+  assert.match(message, /Hoy no hay nada que pase tus filtros/);
+});
+
+test('long briefings split between entries, each message under the limit', () => {
+  const many = Array.from({ length: 60 }, () => `• <a href="https://news.google.com/rss/articles/${'x'.repeat(300)}">${'Titular largo '.repeat(6)}</a>\n   ↳ ${'motivo '.repeat(8)}`);
+  const messages = splitMessages(['Cabecera', ...many]);
+  assert.ok(messages.length > 1);
+  for (const m of messages) assert.ok(visibleLength(m) <= 4000);
+  assert.equal(messages.join('\n\n').split('• ').length - 1, 60); // nothing lost
+});
+
+test('visibleLength ignores tags and counts entities as one character', () => {
+  assert.equal(visibleLength('<a href="https://very.long/url">Hola &amp; adiós</a>'), 'Hola & adiós'.length);
+  assert.equal(escapeHtml('<b>&'), '&lt;b&gt;&amp;');
+});
