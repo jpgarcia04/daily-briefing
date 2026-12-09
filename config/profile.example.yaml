@@ -1,0 +1,32 @@
+# Example profile. Your real profile lives in your private repo (see README).
+# Not read by any code yet: it is loaded and validated from phase 2 onwards.
+language: es-ES
+timezone: Europe/Madrid
+briefing_time: "13:00"   # local time; the workflow handles UTC and DST
+
+topics:
+  ai:
+    priority: high
+    max_items: 3
+    threshold: 7          # minimum AI score (1-10) to be included
+    interest: >
+      Only model launches, tools I can use, or big industry changes.
+
+  football:
+    priority: high
+    max_items: 5
+    threshold: 6
+    teams:
+      - name: FC Barcelona
+        always: [next_match, last_result, transfers, injuries]
+      - name: Málaga CF
+        always: [next_match, last_result]
+
+  politics:
+    priority: low
+    max_items: 1
+    threshold: 9
+    interest: Only if it is really important.
+
+llm:
+  providers: [gemini, groq]   # tried in order

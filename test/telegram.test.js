@@ -1,0 +1,44 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readTelegramConfig, sendMessage } from '../src/telegram.js';
+
+test('readTelegramConfig lists every missing variable', () => {
+  assert.throws(() => readTelegramConfig({}), /TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID/);
+  assert.throws(() => readTelegramConfig({ TELEGRAM_BOT_TOKEN: 'x' }), /TELEGRAM_CHAT_ID/);
+});
+
+test('readTelegramConfig trims values', () => {
+  const config = readTelegramConfig({ TELEGRAM_BOT_TOKEN: ' t ', TELEGRAM_CHAT_ID: ' 1\n' });
+  assert.deepEqual(config, { token: 't', chatId: '1' });
+});
+
+test('sendMessage posts to the Bot API and returns the message id', async () => {
+  /** @type {{ url: string, init: any } | undefined} */
+  let call;
+  const fetchImpl = async (url, init) => {
+    call = { url, init };
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 42 } }), { status: 200 });
+  };
+  const result = await sendMessage({ token: 'TOKEN', chatId: '123', text: 'hola', fetchImpl });
+  assert.equal(result.messageId, 42);
+  assert.equal(call?.url, 'https://api.telegram.org/botTOKEN/sendMessage');
+  assert.deepEqual(JSON.parse(call?.init.body), {
+    chat_id: '123',
+    text: 'hola',
+    disable_web_page_preview: true,
+  });
+});
+
+test('sendMessage surfaces the Telegram error description', async () => {
+  const fetchImpl = async () =>
+    new Response(JSON.stringify({ ok: false, description: 'Bad Request: chat not found' }), { status: 400 });
+  await assert.rejects(
+    sendMessage({ token: 't', chatId: '1', text: 'hola', fetchImpl }),
+    /\(400\): Bad Request: chat not found/,
+  );
+});
+
+test('sendMessage rejects empty and oversized messages', async () => {
+  await assert.rejects(sendMessage({ token: 't', chatId: '1', text: '' }), /empty/);
+  await assert.rejects(sendMessage({ token: 't', chatId: '1', text: 'a'.repeat(4097) }), /4096/);
+});

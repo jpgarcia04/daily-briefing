@@ -1,0 +1,14 @@
+{
+  "name": "daily-briefing",
+  "version": "0.1.0",
+  "description": "Alfred, a serverless Telegram news butler that runs on GitHub Actions",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "hello": "node scripts/hello.js",
+    "test": "node --test"
+  }
+}
