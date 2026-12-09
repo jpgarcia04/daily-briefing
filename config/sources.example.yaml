@@ -1,0 +1,29 @@
+# Example sources. Adding a source = adding a block here.
+# Code is only needed when a new `type` appears.
+# Common fields: id (unique), type, topic, enabled (default true), official (default false)
+sources:
+  - id: openai-news
+    type: rss
+    topic: ai
+    url: https://openai.com/news/rss.xml
+    official: true
+
+  - id: gnews-barca
+    type: google_news
+    topic: football
+    query: '"FC Barcelona" OR Barça'
+    lang: es
+    country: ES
+    when: 1d
+
+  - id: barca-matches
+    type: football
+    topic: football
+    provider: football-data
+    team: FC Barcelona
+    include: [next, last]
+
+  - id: hn-top
+    type: hackernews
+    topic: dev
+    min_points: 300
