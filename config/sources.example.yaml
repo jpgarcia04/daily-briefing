@@ -75,43 +75,24 @@ sources:
     url: https://github.blog/changelog/feed/
     official: true
 
-  # ---------- Football ----------
-  - id: gnews-barca
+  - id: node-release-schedule    # github_commits example: watch a repo that publishes no releases
+    type: github_commits
+    topic: dev
+    repo: nodejs/Release
+    since_days: 30
+
+  # ---------- Football (example team: Athletic Club) ----------
+  - id: gnews-team
     type: google_news
     topic: football
-    query: '"FC Barcelona" OR Barça'
+    query: '"Athletic Club"'
     when: 1d
 
-  - id: gnews-barca-fichajes
+  - id: gnews-team-news          # signings, injuries, press conferences, stats
     type: google_news
     topic: football
-    query: Barça (fichaje OR lesión OR lesionado)
+    query: Athletic (fichaje OR lesión OR "rueda de prensa" OR estadísticas OR declaraciones)
     when: 1d
-
-  - id: gnews-barca-club         # statements, press conferences, stats
-    type: google_news
-    topic: football
-    query: Barça ("rueda de prensa" OR comunicado OR estadísticas OR datos OR declaraciones)
-    when: 1d
-
-  - id: gnews-malaga
-    type: google_news
-    topic: football
-    query: '"Málaga CF"'
-    when: 1d
-
-  - id: mundodeportivo-futbol
-    name: Mundo Deportivo
-    type: rss
-    topic: football
-    url: https://www.mundodeportivo.com/feed/rss/futbol
-
-  - id: sport-last-news          # answers HTTP 406 to bots; Google News already covers SPORT
-    name: SPORT
-    type: rss
-    topic: football
-    url: https://www.sport.es/es/rss/last-news/news.xml
-    enabled: false
 
   - id: football-espana
     name: Football España
@@ -119,60 +100,27 @@ sources:
     topic: football
     url: https://www.football-espana.net/feed
 
-  - id: barca-matches
+  - id: team-matches             # results and fixtures; needs FOOTBALL_DATA_TOKEN
     type: football
     topic: football
     provider: football-data
-    team: FC Barcelona            # looked up in LaLiga (competition: PD); or set team_id
+    team: Athletic Club           # looked up in LaLiga (competition: PD); or set team_id
 
-  - id: malaga-matches
-    type: football
-    topic: football
-    provider: football-data
-    team: Málaga CF
-
-  # ---------- Laptop (Acer Nitro V15 ANV15-51, RTX 4050, Coolant) ----------
+  # ---------- Hardware (example: a PC with an NVIDIA card) ----------
   - id: nvidia-geforce-news      # includes every Game Ready Driver post
     name: NVIDIA
     type: rss
-    topic: laptop
+    topic: hardware
     url: https://www.nvidia.com/content/rss/geforce/news/index.php
     official: true
 
-  - id: gnews-acer-nitro         # empty most days is normal: it only matters when something happens
+  - id: gnews-windows-issues     # empty most days is normal: it only matters when something happens
     type: google_news
-    topic: laptop
-    query: '"Acer Nitro" (BIOS OR driver OR update OR problem)'
+    topic: hardware
+    query: '"Windows 11" update (problem OR bug OR issue)'
     lang: en
     country: US
-    when: 7d
-
-  - id: gnews-rtx-4050
-    type: google_news
-    topic: laptop
-    query: '"RTX 4050"'
-    lang: en
-    country: US
-    when: 7d
-
-  - id: linux-acer-wmi           # changes to the WMI interface Coolant relies on
-    type: github_commits
-    topic: laptop
-    repo: torvalds/linux
-    path: drivers/platform/x86/acer-wmi.c
-    since_days: 30
-
-  - id: linuwu-sense-commits      # the repo publishes no GitHub releases
-    type: github_commits
-    topic: laptop
-    repo: PXDiv/Div-Linuwu-Sense
-    since_days: 30
-
-  - id: acer-wmi-battery-commits
-    type: github_commits
-    topic: laptop
-    repo: frederik-h/acer-wmi-battery
-    since_days: 30
+    when: 3d
 
   # ---------- Extras: the most talked-about news of the day ----------
   # Google News front pages list every outlet covering a story: Alfred counts

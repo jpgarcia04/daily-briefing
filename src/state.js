@@ -1,5 +1,6 @@
 // @ts-check
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 
 /**
  * What Alfred already delivered. Lives in the private data repo.
@@ -69,5 +70,6 @@ export function recordSent(state, keys, now) {
  */
 export async function saveState(path, state) {
   const sent = Object.fromEntries(Object.entries(state.sent).sort(([a], [b]) => a.localeCompare(b)));
+  await mkdir(dirname(path), { recursive: true }); // a new data repo has no state/ yet
   await writeFile(path, `${JSON.stringify({ version: 1, lastBriefing: state.lastBriefing, sent }, null, 2)}\n`);
 }
