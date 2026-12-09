@@ -59,7 +59,7 @@ test('HTTP errors include the status', async () => {
 
 test('unimplemented types raise NotImplementedError', () => {
   assert.throws(
-    () => fetchSource({ id: 'h', type: 'hackernews', topic: 'dev', min_points: 300 }),
+    () => fetchSource({ id: 'x', type: 'carrier_pigeon', topic: 'dev' }),
     NotImplementedError,
   );
 });

@@ -1,6 +1,9 @@
 // @ts-check
 import { fetchRss } from './rss.js';
 import { fetchGoogleNews } from './google-news.js';
+import { fetchHackerNews } from './hackernews.js';
+import { fetchGithubReleases, fetchGithubCommits } from './github.js';
+import { fetchFootball } from './football.js';
 
 /**
  * Normalised news item produced by every source type.
@@ -13,6 +16,8 @@ import { fetchGoogleNews } from './google-news.js';
  * @property {Date | null} publishedAt
  * @property {string} summary
  * @property {string} [publisher]
+ * @property {string} [key] Stable id for de-duplication; defaults to `url` (empty for matches).
+ * @property {Record<string, unknown>} [extra] Type-specific data (HN points, match score...).
  */
 
 /**
@@ -31,6 +36,10 @@ import { fetchGoogleNews } from './google-news.js';
 export const fetchers = {
   rss: fetchRss,
   google_news: fetchGoogleNews,
+  hackernews: fetchHackerNews,
+  github_releases: fetchGithubReleases,
+  github_commits: fetchGithubCommits,
+  football: fetchFootball,
 };
 
 /**
