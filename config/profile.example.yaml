@@ -81,8 +81,9 @@ topics:                       # order here = order of sections in the message
       famosos, deportes ni tecnología (tienen su sección), ni artículos de opinión.
 
 llm:
-  briefing: [gemini-flash, gemini-flash-lite, groq]   # scoring, tried in order
-  write: [gemini-flash, gemini-flash-lite, groq]      # long summaries of the chosen items
+  # Tried in order. Flash-Lite goes first: Flash answers "high demand" (503) most days.
+  briefing: [gemini-flash-lite, gemini-flash, groq]   # scoring
+  write: [gemini-flash-lite, gemini-flash, groq]      # long summaries of the chosen items
   providers:
     gemini-flash:
       api: gemini

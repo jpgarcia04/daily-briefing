@@ -35,7 +35,7 @@ export function stripPublisher(title, publisher) {
 
 // Google News rate-limits bursts from one IP (HTTP 429), so its requests go
 // one at a time with a pause between them, whatever the global concurrency.
-const MIN_GAP_MS = 1_500;
+const MIN_GAP_MS = 3_000;
 let queue = Promise.resolve();
 
 /**
@@ -55,12 +55,12 @@ function serialized(task, gapMs) {
 
 /**
  * @param {GoogleNewsSource} source
- * @param {FetchContext & { gapMs?: number }} [ctx]
+ * @param {FetchContext & { gapMs?: number, retryDelayMs?: number }} [ctx]
  * @returns {Promise<Item[]>}
  */
 export async function fetchGoogleNews(source, ctx = {}) {
   const xml = await serialized(
-    () => fetchText(googleNewsUrl(source), { fetchImpl: ctx.fetchImpl }),
+    () => fetchText(googleNewsUrl(source), { fetchImpl: ctx.fetchImpl, retries: 2, retryDelayMs: ctx.retryDelayMs ?? 10_000 }),
     ctx.gapMs ?? MIN_GAP_MS,
   );
   return parseFeed(xml).map((entry) => ({

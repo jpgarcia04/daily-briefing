@@ -58,3 +58,10 @@ test('a truncated reply says why, without the content', async () => {
     /not valid JSON \(finish_reason: length, 22 chars\)/,
   );
 });
+
+test('extractJson rescues the valid entries of a reply with one broken entry', () => {
+  const broken = '{"items":[{"id":0,"score":3},{"id":1,"score":8,"title_es":"Dice "hola" mal"},{"id":2,"score":7,"tags":["lanzamiento"]}]}';
+  const reply = extractJson(broken, 'stop');
+  assert.deepEqual(reply.items.map((i) => i.id), [0, 2]);
+  assert.throws(() => extractJson('nada de json', 'stop'), /not valid JSON \(finish_reason: stop, 12 chars\)/);
+});

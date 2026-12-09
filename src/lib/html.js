@@ -31,3 +31,12 @@ export function stripHtml(html) {
     .replace(/\s+/g, ' ')
     .trim();
 }
+
+/**
+ * Length Telegram counts for an HTML message: the text after parsing entities,
+ * so tags and link URLs do not count and each escaped entity counts as one character.
+ * @param {string} html
+ */
+export function visibleLength(html) {
+  return html.replace(/<[^>]+>/g, '').replace(/&(amp|lt|gt|quot|#\d+|#x[0-9a-f]+);/gi, '_').length;
+}

@@ -1,4 +1,5 @@
 // @ts-check
+import { visibleLength } from '../lib/html.js';
 
 /** @typedef {import('./select.js').Section} Section */
 
@@ -13,12 +14,7 @@ export function escapeHtml(text) {
 /** @param {string} url */
 const escapeAttr = (url) => escapeHtml(url).replace(/"/g, '&quot;');
 
-/** Length Telegram counts: the text after parsing entities, not the HTML. @param {string} html */
-export function visibleLength(html) {
-  return html
-    .replace(/<[^>]+>/g, '')
-    .replace(/&(amp|lt|gt|quot);/g, '_').length;
-}
+export { visibleLength };
 
 /**
  * @param {Date} date
