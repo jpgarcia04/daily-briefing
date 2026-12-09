@@ -65,7 +65,7 @@ test('end to end: collects, filters, scores in one call and composes', async () 
 
 test('end to end without AI still sends something and says why', async () => {
   const { fetchImpl } = fakeWorld({ llmStatus: 429 });
-  const { messages, stats } = await runBriefing({ profile: oneProvider, sources, env: { GEMINI_API_KEY: 'k' }, fetchImpl, now: NOW });
+  const { messages, stats } = await runBriefing({ profile: oneProvider, sources, env: { GEMINI_API_KEY: 'k' }, fetchImpl, now: NOW, sleepImpl: async () => {} });
   assert.equal(stats.model, null);
   assert.match(messages[0], /Hoy sin IA/);
   assert.match(messages[0], /Lab releases Model X/); // original title, ranked by signals

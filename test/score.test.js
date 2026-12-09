@@ -59,7 +59,7 @@ test('falls back to the next provider, which batches as configured', async () =>
   });
   assert.equal(result.model, 'backup');
   assert.equal(result.items.length, 3);
-  assert.deepEqual(sleeps, [1000]); // 2 batches (max 2 per call) with a 1 s gap
+  assert.deepEqual(sleeps, [15000, 1000]); // one retry on the 503, then 2 batches with a 1 s gap
   assert.match(result.errors[0], /primary \(gemini-test\): HTTP 503: overloaded/);
 });
 
@@ -82,4 +82,12 @@ test('if every provider fails the candidates come back unscored', async () => {
 test('no candidates means no AI call', async () => {
   const result = await scoreCandidates([], profile, ['primary'], { env });
   assert.deepEqual(result, { items: [], model: null, errors: [] });
+});
+
+test('low scores may come without title or reason: the original title is kept', async () => {
+  const items = [candidate({ title: 'Original' })];
+  const { impl } = fakeLlm({ items: [{ id: 0, score: 3 }] });
+  const result = await scoreCandidates(items, profile, ['primary'], { env, fetchImpl: impl });
+  assert.equal(result.items[0].titleEs, 'Original');
+  assert.equal(result.items[0].score, 3);
 });

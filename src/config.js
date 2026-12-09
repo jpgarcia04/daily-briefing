@@ -142,6 +142,8 @@ const Provider = z
     max_items_per_call: z.number().int().positive().default(150),
     gap_seconds: z.number().nonnegative().default(0),
     timeout_seconds: z.number().positive().default(120),
+    max_tokens: z.number().int().positive().default(16384),
+    reasoning_effort: z.enum(['none', 'minimal', 'low', 'medium', 'high']).optional(),
   })
   .strict();
 

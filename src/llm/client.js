@@ -23,7 +23,14 @@ const ENDPOINTS = {
  * @typedef {object} LlmContext
  * @property {NodeJS.ProcessEnv} [env]
  * @property {typeof fetch} [fetchImpl]
+ * @property {(ms: number) => Promise<void>} [sleepImpl]
  */
+
+const RETRYABLE = new Set([429, 500, 503]);
+const RETRY_WAIT_MS = 15_000;
+
+/** @param {number} ms */
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export class LlmError extends Error {}
 
@@ -33,7 +40,7 @@ export class LlmError extends Error {}
  * @param {string} text
  * @returns {unknown}
  */
-export function extractJson(text) {
+export function extractJson(text, finishReason = '') {
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/);
   const candidate = (fenced ? fenced[1] : text).trim();
   try {
@@ -48,59 +55,74 @@ export function extractJson(text) {
         // fall through
       }
     }
-    throw new LlmError('Model reply is not valid JSON');
+    const why = [finishReason && `finish_reason: ${finishReason}`, `${text.length} chars`].filter(Boolean).join(', ');
+    throw new LlmError(`Model reply is not valid JSON (${why})`);
   }
 }
 
 /**
  * One chat completion against an OpenAI-compatible endpoint, asking for JSON.
- * Error messages never include the API key.
+ * Retries once on 429/500/503 (overloaded models are common on free tiers).
+ * Error messages never include the API key or the reply content.
  *
  * @param {ProviderConfig} provider
  * @param {ChatMessage[]} messages
  * @param {LlmContext} [ctx]
- * @returns {Promise<unknown>} Parsed JSON object from the reply.
+ * @returns {Promise<{ data: unknown, finishReason: string }>}
  */
-export async function chatJson(provider, messages, { env = process.env, fetchImpl = fetch } = {}) {
+export async function chatJson(provider, messages, { env = process.env, fetchImpl = fetch, sleepImpl = sleep } = {}) {
   const endpoint = ENDPOINTS[provider.api];
   const key = env[endpoint.keyEnv]?.trim();
   if (!key) throw new LlmError(`Missing ${endpoint.keyEnv} secret`);
 
-  const response = await fetchImpl(endpoint.url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-    body: JSON.stringify({
-      model: provider.model,
-      messages,
-      temperature: 0.2,
-      response_format: { type: 'json_object' },
-    }),
-    signal: AbortSignal.timeout(provider.timeout_seconds * 1000),
-  });
+  /** @type {Record<string, unknown>} */
+  const body = {
+    model: provider.model,
+    messages,
+    temperature: 0.2,
+    max_tokens: provider.max_tokens,
+    response_format: { type: 'json_object' },
+  };
+  if (provider.reasoning_effort) body.reasoning_effort = provider.reasoning_effort;
 
-  const text = await response.text();
-  if (!response.ok) {
-    let detail = '';
-    try {
-      const body = JSON.parse(text);
-      detail = (Array.isArray(body) ? body[0] : body)?.error?.message ?? '';
-    } catch {
-      // not JSON
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetchImpl(endpoint.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(provider.timeout_seconds * 1000),
+    });
+    const text = await response.text();
+
+    if (!response.ok) {
+      if (RETRYABLE.has(response.status) && attempt === 0) {
+        const retryAfter = Number(response.headers.get('retry-after'));
+        await sleepImpl(Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1000, 30_000) : RETRY_WAIT_MS);
+        continue;
+      }
+      let detail = '';
+      try {
+        const parsed = JSON.parse(text);
+        detail = (Array.isArray(parsed) ? parsed[0] : parsed)?.error?.message ?? '';
+      } catch {
+        // not JSON
+      }
+      throw new LlmError(`HTTP ${response.status}${detail ? `: ${String(detail).slice(0, 200)}` : ''}`);
     }
-    throw new LlmError(`HTTP ${response.status}${detail ? `: ${String(detail).slice(0, 200)}` : ''}`);
-  }
 
-  /** @type {any} */
-  let data;
-  try {
-    data = JSON.parse(text);
-  } catch {
-    throw new LlmError('Response is not valid JSON');
+    /** @type {any} */
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new LlmError('Response is not valid JSON');
+    }
+    const choice = data?.choices?.[0];
+    const finishReason = String(choice?.finish_reason ?? '');
+    const content = choice?.message?.content;
+    if (typeof content !== 'string' || !content.trim()) {
+      throw new LlmError(`Empty reply${finishReason ? ` (finish_reason: ${finishReason})` : ''}`);
+    }
+    return { data: extractJson(content, finishReason), finishReason };
   }
-  const content = data?.choices?.[0]?.message?.content;
-  if (typeof content !== 'string' || !content.trim()) {
-    const reason = data?.choices?.[0]?.finish_reason;
-    throw new LlmError(`Empty reply${reason ? ` (finish_reason: ${reason})` : ''}`);
-  }
-  return extractJson(content);
 }

@@ -61,11 +61,14 @@ llm:
     gemini-flash:
       api: gemini
       model: gemini-3.8-flash
+      reasoning_effort: low     # scoring headlines needs little thinking; saves tokens and time
     gemini-flash-lite:
       api: gemini
       model: gemini-3.5-flash-lite
+      reasoning_effort: low
     groq:
       api: groq
       model: openai/gpt-oss-120b
+      reasoning_effort: low
       max_items_per_call: 20    # Groq free tier: 8K tokens per minute
       gap_seconds: 30

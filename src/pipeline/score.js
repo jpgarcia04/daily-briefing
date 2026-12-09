@@ -17,7 +17,7 @@ export const TAGS = ['fichaje', 'rumor', 'lesion', 'lanzamiento', 'driver', 'bio
 const Entry = z.object({
   id: z.coerce.number().int(),
   score: z.coerce.number().min(1).max(10),
-  title_es: z.string().min(1).max(200),
+  title_es: z.string().max(200).optional(),
   reason: z.string().max(200).default(''),
   tags: z.array(z.string()).default([]),
 });
@@ -39,14 +39,15 @@ Intereses por tema:
 ${interests}
 
 Para cada noticia devuelve:
-- score: de 1 a 10, cuánto le interesa a ${who} según el interés de su tema. 10 = imprescindible hoy; 7 = merece estar en el noticiero; 4 o menos = no le interesa. Sé exigente: la mayoría deben puntuar bajo.
+- id y score: de 1 a 10, cuánto le interesa a ${who} según el interés de su tema. 10 = imprescindible hoy; 7 = merece estar en el noticiero; 4 o menos = no le interesa. Sé exigente: la mayoría deben puntuar bajo.
+Si score es 5 o menos, devuelve SOLO id y score. Si es 6 o más, añade además:
 - title_es: titular en español de España, de 90 caracteres como mucho, fiel al original y sin añadir datos que no estén en la noticia.
 - reason: por qué le importa a ${who}, en 12 palabras como mucho.
 - tags: solo de esta lista y solo si aplican: ${TAGS.join(', ')}. "fichaje" solo si el fichaje está cerrado u oficial; si no, "rumor". "lesion" solo para lesiones confirmadas.
 
 Las señales (fuentes, oficial, puntos_hn) son orientativas: muchas fuentes suele significar que es relevante.
-Responde SOLO con JSON con esta forma exacta, con una entrada por cada noticia recibida:
-{"items":[{"id":0,"score":7,"title_es":"...","reason":"...","tags":[]}]}`;
+Responde SOLO con JSON con esta forma exacta, con una entrada por cada noticia recibida (no te saltes ninguna):
+{"items":[{"id":0,"score":3},{"id":1,"score":8,"title_es":"...","reason":"...","tags":[]}]}`;
 }
 
 /** @param {Candidate[]} batch */
@@ -127,7 +128,7 @@ async function scoreWith(provider, candidates, profile, ctx) {
   const scored = [];
   for (const [index, batch] of batches.entries()) {
     if (index > 0 && provider.gap_seconds > 0) await (ctx.sleepImpl ?? sleep)(provider.gap_seconds * 1000);
-    const reply = await chatJson(
+    const { data: reply, finishReason } = await chatJson(
       provider,
       [
         { role: 'system', content: systemPrompt(profile, new Set(batch.map((c) => c.topic))) },
@@ -137,7 +138,8 @@ async function scoreWith(provider, candidates, profile, ctx) {
     );
     const byId = parseReply(reply, batch.length);
     if (byId.size < batch.length / 2) {
-      throw new Error(`Model answered only ${byId.size} of ${batch.length} items`);
+      const why = finishReason && finishReason !== 'stop' ? ` (finish_reason: ${finishReason})` : '';
+      throw new Error(`Model answered only ${byId.size} of ${batch.length} items${why}`);
     }
     batch.forEach((c, id) => {
       const entry = byId.get(id);
@@ -147,7 +149,7 @@ async function scoreWith(provider, candidates, profile, ctx) {
         ...c,
         aiScore,
         score: aiScore == null ? 0 : Math.min(10, aiScore + bonus(c)),
-        titleEs: entry?.title_es ?? c.title,
+        titleEs: entry?.title_es || c.title,
         reason: entry?.reason ?? '',
         tags: entry?.tags ?? [],
       });
