@@ -91,5 +91,5 @@ test('summary topics get a second call that writes the long summaries', async ()
   const { messages, stats } = await runBriefing({ profile: summaryProfile, sources, env: { GEMINI_API_KEY: 'k' }, fetchImpl, now: NOW });
   assert.equal(llmCalls.length, 2);
   assert.match(messages[0], /\n   Resumen largo del lanzamiento\./);
-  assert.deepEqual(stats.summaries, { items: 1, written: 1, pagesRead: 0, blocked: 0, models: ['primary'] });
+  assert.deepEqual(stats.summaries, { items: 1, written: 1, dropped: 0, pagesRead: 0, blocked: 0, models: ['primary'] });
 });

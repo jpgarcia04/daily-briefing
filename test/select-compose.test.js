@@ -102,3 +102,11 @@ test('the line under each headline follows the topic detail setting', () => {
   const noSummary = scored({ topic: 'ai', score: 9, reason: 'Motivo', summaryEs: '' });
   assert.match(composeBriefing(selectSections([noSummary], [], withDetail('summary'), base), { now: NOW, timeZone: 'Europe/Madrid' })[0], /↳ Motivo/);
 });
+
+test('entities from feeds or model replies are shown as characters, never literally', () => {
+  const entry = scored({ topic: 'ai', score: 9, titleEs: 'Raphinha: &#34;Fantástico&#34; & más', summaryEs: 'Versión &#39;Lithium&#39; <b>ya</b>', publisher: 'A &amp; B' });
+  const withSummary = { ...profile, topics: { ai: { ...profile.topics.ai, detail: 'summary' } } };
+  const [message] = composeBriefing(selectSections([entry], [], withSummary, { aiUsed: true }), { now: NOW, timeZone: 'Europe/Madrid' });
+  assert.match(message, />Raphinha: "Fantástico" &amp; más<\/a> <i>\(A &amp; B\)<\/i>/);
+  assert.match(message, /Versión 'Lithium' &lt;b&gt;ya&lt;\/b&gt;/);
+});

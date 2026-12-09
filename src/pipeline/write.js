@@ -18,8 +18,11 @@ const READ_CONCURRENCY = 4;
 
 const Entry = z.object({
   id: z.coerce.number().int(),
-  summary_es: z.string().trim().min(1).max(1200),
+  summary_es: z.string().trim().max(1200).default(''), // empty: the headline already says it all
+  same_as: z.coerce.number().int().nullish(),
 });
+
+/** @typedef {{ summary: string, sameAs: number | null }} Written */
 
 /**
  * @typedef {object} Piece One item to write about, with the text gathered for it.
@@ -44,15 +47,18 @@ export function writeSystemPrompt(profile, topics) {
 Temas, largo máximo del resumen y lo que le interesa a ${who} de cada uno:
 ${lines}
 
-Para cada noticia escribe summary_es en español de España:
-- Qué es o qué ha pasado, con los datos concretos que importan (nombres, versiones, cifras, fechas).
+Primero, repetidas: si una noticia cuenta LA MISMA historia que otra de la lista (el mismo hecho, aunque cambien el medio, el idioma, el tema o el enfoque), quédate con la más completa y en las demás pon same_as con su id y summary_es vacío.
+
+Después, para cada noticia que se queda, escribe summary_es en español de España:
+- Lo que el titular no dice: qué es o qué ha pasado, con los datos concretos que importan (nombres, versiones, cifras, fechas).
 - Si el largo lo permite, qué cambia o para qué le sirve a ${who}, según lo que le interesa.
 - Respeta el largo máximo de su tema. Con 25 palabras o menos, una sola frase.
-- Usa SOLO la información del titular y del texto recibidos. No inventes nada. Si el texto no da para más, escribe menos.
-- No repitas el titular tal cual ni empieces con "Esta noticia", "El artículo" o parecido. Sin opiniones ni adornos.
+- Usa SOLO la información del titular y del texto recibidos. No inventes nada.
+- Si el texto no aporta nada que no diga ya el titular, deja summary_es vacío (""). Nunca repitas el titular con otras palabras.
+- No empieces con "Esta noticia", "El artículo" o parecido. Sin opiniones ni adornos. Texto plano, sin HTML.
 
 Responde SOLO con JSON con esta forma exacta, con una entrada por cada noticia recibida:
-{"items":[{"id":0,"summary_es":"..."}]}`;
+{"items":[{"id":0,"summary_es":"..."},{"id":1,"summary_es":"","same_as":0},{"id":2,"summary_es":""}]}`;
 }
 
 /** @param {Piece[]} batch */
@@ -104,7 +110,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * @param {ProviderConfig} provider
  * @param {Piece[]} pieces
  * @param {Profile} profile
- * @param {Map<number, string>} written
+ * @param {Map<number, Written>} written
  * @param {LlmContext} ctx
  */
 async function writeWith(provider, pieces, profile, written, ctx) {
@@ -123,7 +129,11 @@ async function writeWith(provider, pieces, profile, written, ctx) {
     for (const raw of /** @type {any} */ (data)?.items ?? []) {
       const entry = Entry.safeParse(raw);
       if (entry.success && ids.has(entry.data.id) && !written.has(entry.data.id)) {
-        written.set(entry.data.id, entry.data.summary_es);
+        const sameAs = entry.data.same_as;
+        written.set(entry.data.id, {
+          summary: entry.data.summary_es,
+          sameAs: sameAs != null && ids.has(sameAs) && sameAs !== entry.data.id ? sameAs : null,
+        });
         answered++;
       }
     }
@@ -137,7 +147,8 @@ async function writeWith(provider, pieces, profile, written, ctx) {
 /**
  * @typedef {object} WriteResult
  * @property {number} items Items that needed a summary.
- * @property {number} written Summaries rewritten from the fuller text.
+ * @property {number} written Items the model answered (a summary, or none when the headline says it all).
+ * @property {number} dropped Chosen items removed because they repeated another chosen story.
  * @property {number} pagesRead Article pages opened (robots.txt allowing).
  * @property {number} blocked Pages skipped because robots.txt disallows them.
  * @property {string[]} models Providers that wrote at least one summary.
@@ -147,8 +158,12 @@ async function writeWith(provider, pieces, profile, written, ctx) {
 /**
  * Second AI pass, only over the chosen items of `detail: summary` topics: gathers the
  * fullest text available (feed content or the article page) and asks for a summary of
- * the topic's length. Updates `summaryEs` in place; an item the model does not answer
- * keeps the short summary from the scoring pass.
+ * the topic's length. Seeing all the chosen items at once, the model also flags stories
+ * told twice (the scoring pass may have split them across batches).
+ *
+ * Updates the sections in place: `summaryEs` of each answered item, and repeated items
+ * leave their section, handing their outlets and keys to the one that stays. An item
+ * the model does not answer keeps the short summary from the scoring pass.
  *
  * @param {Section[]} sections
  * @param {Profile} profile
@@ -160,7 +175,7 @@ export async function writeSummaries(sections, profile, chain, ctx = {}) {
   const { readImpl = readArticle, ...llmCtx } = ctx;
   const items = sections.flatMap((s) => (s.topic.detail === 'summary' ? s.items : []));
   /** @type {WriteResult} */
-  const result = { items: items.length, written: 0, pagesRead: 0, blocked: 0, models: [], errors: [] };
+  const result = { items: items.length, written: 0, dropped: 0, pagesRead: 0, blocked: 0, models: [], errors: [] };
   if (items.length === 0) return result;
 
   const robots = new Map();
@@ -174,7 +189,7 @@ export async function writeSummaries(sections, profile, chain, ctx = {}) {
 
   /** @type {Piece[]} */
   const pieces = items.map((item, id) => ({ id, item, text: texts[id].text.slice(0, TEXT_PER_ITEM) }));
-  /** @type {Map<number, string>} */
+  /** @type {Map<number, Written>} */
   const written = new Map();
 
   for (const name of chain) {
@@ -190,7 +205,31 @@ export async function writeSummaries(sections, profile, chain, ctx = {}) {
     if (written.size > before) result.models.push(name);
   }
 
-  for (const [id, summary] of written) items[id].summaryEs = summary;
+  // Repeated stories: follow same_as to the item that stays (a cycle keeps the item).
+  /** @param {number} id */
+  const keeperOf = (id) => {
+    const seen = new Set([id]);
+    let current = id;
+    for (let next = written.get(current)?.sameAs; next != null; next = written.get(current)?.sameAs) {
+      if (seen.has(next)) return id;
+      seen.add(next);
+      current = next;
+    }
+    return current;
+  };
+  const drop = new Set();
+  for (const id of written.keys()) {
+    const keeper = keeperOf(id);
+    if (keeper === id) continue;
+    drop.add(items[id]);
+    const kept = items[keeper];
+    kept.sources += items[id].sources;
+    kept.memberKeys = [...new Set([...(kept.memberKeys ?? [kept.key]), ...(items[id].memberKeys ?? [items[id].key])])];
+  }
+  for (const [id, { summary }] of written) if (!drop.has(items[id])) items[id].summaryEs = summary;
+  for (const section of sections) section.items = section.items.filter((i) => !drop.has(i));
+
   result.written = written.size;
+  result.dropped = drop.size;
   return result;
 }

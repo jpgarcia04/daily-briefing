@@ -21,7 +21,7 @@ import { composeBriefing } from './pipeline/compose.js';
  * @property {number} selected
  * @property {string | null} model
  * @property {string[]} llmErrors
- * @property {{ items: number, written: number, pagesRead: number, blocked: number, models: string[] }} summaries
+ * @property {{ items: number, written: number, dropped: number, pagesRead: number, blocked: number, models: string[] }} summaries
  *   Second pass: summaries rewritten from the full text of the chosen items.
  * @property {number} messages
  */
@@ -52,11 +52,13 @@ export async function runBriefing({ profile, sources, env = process.env, fetchIm
     context: { matches: matches.map((m) => m.title) },
   });
   const aiUsed = scored.model !== null;
-  const sections = selectSections(scored.items, matches, profile, { aiUsed });
+  const chosen = selectSections(scored.items, matches, profile, { aiUsed });
   // If no model could score today, a second call would most likely fail too.
   const written = aiUsed
-    ? await writeSummaries(sections, profile, profile.llm.write ?? profile.llm.briefing, { env, fetchImpl, sleepImpl })
-    : { items: 0, written: 0, pagesRead: 0, blocked: 0, models: [], errors: [] };
+    ? await writeSummaries(chosen, profile, profile.llm.write ?? profile.llm.briefing, { env, fetchImpl, sleepImpl })
+    : { items: 0, written: 0, dropped: 0, pagesRead: 0, blocked: 0, models: [], errors: [] };
+  // A section can lose every item to a repeated story told in another section.
+  const sections = chosen.filter((s) => s.items.length > 0 || s.matches.length > 0);
 
   const noAiReason = !aiUsed && candidates.length > 0 ? 'no respondió ningún modelo' : null;
   const messages = composeBriefing(sections, {
@@ -87,6 +89,7 @@ export async function runBriefing({ profile, sources, env = process.env, fetchIm
       summaries: {
         items: written.items,
         written: written.written,
+        dropped: written.dropped,
         pagesRead: written.pagesRead,
         blocked: written.blocked,
         models: written.models,

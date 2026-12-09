@@ -1,5 +1,5 @@
 // @ts-check
-import { visibleLength } from '../lib/html.js';
+import { decodeEntities, visibleLength } from '../lib/html.js';
 
 /** @typedef {import('./select.js').Section} Section */
 
@@ -10,6 +10,13 @@ const SAFE_LIMIT = 4000; // a little margin under Telegram's limit
 export function escapeHtml(text) {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
+
+/**
+ * Plain text from a feed or a model reply, ready for Telegram HTML. Models sometimes
+ * answer with HTML entities (&#39;), which would otherwise show up literally.
+ * @param {string} text
+ */
+const plain = (text) => escapeHtml(decodeEntities(text));
 
 /** @param {string} url */
 const escapeAttr = (url) => escapeHtml(url).replace(/"/g, '&quot;');
@@ -37,12 +44,12 @@ function header(date, timeZone, name) {
 function sectionBlocks(section) {
   const blocks = [`${section.topic.emoji} <b>${escapeHtml(section.topic.label)}</b>`];
   for (const match of section.matches) {
-    blocks.push(`• ${escapeHtml(match.title)}`);
+    blocks.push(`• ${plain(match.title)}`);
   }
   for (const item of section.items) {
-    const title = escapeHtml(item.titleEs || item.title);
+    const title = plain(item.titleEs || item.title);
     const linked = item.url ? `<a href="${escapeAttr(item.url)}">${title}</a>` : title;
-    const publisher = item.publisher ? ` <i>(${escapeHtml(item.publisher)})</i>` : '';
+    const publisher = item.publisher ? ` <i>(${plain(item.publisher)})</i>` : '';
     blocks.push(`• ${linked}${publisher}${detailLine(item, section.topic.detail)}`);
   }
   return blocks;
@@ -55,8 +62,8 @@ function sectionBlocks(section) {
  */
 function detailLine(item, detail) {
   if (detail === 'none') return '';
-  if (detail === 'summary' && item.summaryEs) return `\n   ${escapeHtml(item.summaryEs)}`;
-  return item.reason ? `\n   ↳ ${escapeHtml(item.reason)}` : '';
+  if (detail === 'summary' && item.summaryEs) return `\n   ${plain(item.summaryEs)}`;
+  return item.reason ? `\n   ↳ ${plain(item.reason)}` : '';
 }
 
 /**

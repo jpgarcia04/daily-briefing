@@ -50,6 +50,20 @@ sources:
     topic: ai
     url: https://www.xataka.com/feedburner.xml
 
+  # Direct links with text: when Google News also has the story, these win the group
+  # and give the AI an article to summarise instead of a bare headline.
+  - id: techcrunch-ai
+    name: TechCrunch
+    type: rss
+    topic: ai
+    url: https://techcrunch.com/category/artificial-intelligence/feed/
+
+  - id: theverge-ai
+    name: The Verge
+    type: rss
+    topic: ai
+    url: https://www.theverge.com/rss/ai-artificial-intelligence/index.xml
+
   # ---------- Dev ----------
   - id: simon-willison
     name: Simon Willison

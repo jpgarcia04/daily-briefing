@@ -51,7 +51,7 @@ test('rewrites summaries of summary topics only, reading articles where allowed'
   assert.equal(ai.summaryEs, 'Resumen largo ai');
   assert.equal(foot.summaryEs, 'Resumen largo football');
   assert.equal(pol.summaryEs, 'corto');
-  assert.deepEqual({ ...result, errors: undefined }, { items: 2, written: 2, pagesRead: 1, blocked: 0, models: ['primary'], errors: undefined });
+  assert.deepEqual({ ...result, errors: undefined }, { items: 2, written: 2, dropped: 0, pagesRead: 1, blocked: 0, models: ['primary'], errors: undefined });
 });
 
 test('items the first model skips go to the next one; total failure keeps the short summary', async () => {
@@ -97,4 +97,33 @@ test('nothing to summarise means no call at all', async () => {
   const result = await writeSummaries([section('politics', [scored({ topic: 'politics' })])], withDetails, ['primary'], { env, fetchImpl: impl });
   assert.equal(calls.length, 0);
   assert.equal(result.items, 0);
+});
+
+test('a story told twice among the chosen leaves one item, which inherits outlets and keys', async () => {
+  const google = scored({ topic: 'ai', title: 'Google lanza Nano Banana 3', key: 'k-google', memberKeys: ['k-google'] });
+  const deepmind = scored({ topic: 'ai', title: 'Nano Banana 3 ofrece control creativo', key: 'k-dm', memberKeys: ['k-dm', 'k-dm2'], sources: 2 });
+  const other = scored({ topic: 'football', title: 'Otra historia' });
+  const sections = [section('ai', [google, deepmind]), section('football', [other])];
+  const { impl } = fakeLlm({ items: [
+    { id: 0, summary_es: 'Modelo de imagen nuevo en Search.' },
+    { id: 1, summary_es: '', same_as: 0 },
+    { id: 2, summary_es: '' }, // the headline says it all
+  ] });
+  const result = await writeSummaries(sections, withDetails, ['primary'], { env, fetchImpl: impl, readImpl: async () => ({ text: 't', from: 'feed' }) });
+  assert.equal(result.dropped, 1);
+  assert.deepEqual(sections[0].items, [google]);
+  assert.equal(google.sources, 3);
+  assert.deepEqual(google.memberKeys.sort(), ['k-dm', 'k-dm2', 'k-google']);
+  assert.equal(google.summaryEs, 'Modelo de imagen nuevo en Search.');
+  assert.equal(other.summaryEs, ''); // no line rather than the headline in other words
+});
+
+test('same_as cycles or self links never drop anything', async () => {
+  const a = scored({ topic: 'ai' });
+  const b = scored({ topic: 'ai' });
+  const sections = [section('ai', [a, b])];
+  const { impl } = fakeLlm({ items: [{ id: 0, summary_es: 'x', same_as: 1 }, { id: 1, summary_es: 'y', same_as: 0 }] });
+  const result = await writeSummaries(sections, withDetails, ['primary'], { env, fetchImpl: impl, readImpl: async () => ({ text: 't', from: 'feed' }) });
+  assert.equal(result.dropped, 0);
+  assert.equal(sections[0].items.length, 2);
 });
