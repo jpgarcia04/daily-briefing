@@ -1,0 +1,33 @@
+# TEMPORARY: sends a preview of the new briefing to Telegram from this PR, with the
+# real config in the new format (alfred-data/config/next) and without touching the state.
+# Removed before merge.
+name: tmp preview
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ vars.ALFRED_DATA_REPO || format('{0}/alfred-data', github.repository_owner) }}
+          ssh-key: ${{ secrets.ALFRED_DATA_KEY }}
+          token: ${{ secrets.ALFRED_DATA_TOKEN || github.token }}
+          path: data
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: node scripts/briefing.js --profile data/config/next/profile.yaml --sources data/config/next/sources.yaml --mode preview
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          FOOTBALL_DATA_TOKEN: ${{ secrets.FOOTBALL_DATA_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
