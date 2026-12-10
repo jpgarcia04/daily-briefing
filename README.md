@@ -56,7 +56,7 @@ Los logs de Actions de un repo público los puede ver cualquiera, así que Alfre
 
 | Workflow | Cuándo | Qué hace |
 |---|---|---|
-| Alfred | cada hora y a mano | la primera ejecución pasadas las 13:00 (Madrid) manda el noticiero; las demás son la revisión de cada hora. A mano: `preview` manda el noticiero sin apuntar nada, `daily` cuenta como el de hoy y `hourly` hace la revisión ya |
+| Alfred | cada hora y a mano | la primera ejecución pasadas las 13:00 (Madrid) manda el noticiero; las demás son la revisión de cada hora. A mano: `preview` manda el noticiero sin apuntar nada, `daily` cuenta como el de hoy, `hourly` hace la revisión ya y `scheduled` hace lo mismo que el cron (es el que usa el disparador externo del paso 8) |
 | Comprobar fuentes | a mano, y en los PR que tocan fuentes | prueba que cada fuente responde |
 | Hola de Alfred | a mano | manda un "hola" de prueba |
 | CI | push y PR | `npm test` |
@@ -125,6 +125,28 @@ En Settings → Secrets and variables → Actions → *New repository secret*:
 
 En **Actions**: primero *Hola de Alfred* (te debe llegar un "hola"), luego *Comprobar fuentes* y por último
 *Alfred* con `preview`. A partir de ahí funciona solo.
+
+### 8. Recomendado: un disparador externo
+
+El cron de GitHub Actions no es fiable: a veces llega tarde y a veces se salta horas enteras, sobre todo en
+repos nuevos. Si te pasa (en Actions no ves ejecuciones con evento `schedule`), deja que un servicio gratuito
+lance a Alfred cada hora. Puedes dejar el cron puesto a la vez: si corre dos veces en la misma hora no pasa nada,
+porque el noticiero solo sale una vez al día y una noticia ya vista no se vuelve a avisar.
+
+1. Crea un token para lanzar el workflow: GitHub → Settings → Developer settings → Personal access tokens →
+   *Fine-grained tokens* → *Generate new token*. En *Repository access* marca **solo este repo**, y en
+   *Repository permissions* pon *Actions: Read and write*. No le des nada más: con ese token solo se puede
+   lanzar y ver workflows de este repo, no tocar código ni secrets.
+2. Crea una cuenta gratis en [cron-job.org](https://cron-job.org) y un *cronjob* nuevo:
+   - **URL:** `https://api.github.com/repos/<usuario>/<repo>/actions/workflows/briefing.yml/dispatches`
+   - **Horario:** cada hora, en el minuto 7.
+   - **Método:** `POST`.
+   - **Cabeceras:** `Authorization: Bearer <tu token>`, `Accept: application/vnd.github+json` y
+     `X-GitHub-Api-Version: 2022-11-28`.
+   - **Cuerpo:** `{"ref":"main","inputs":{"mode":"scheduled"}}`
+3. Usa *Test run*: GitHub contesta `204` (o `200`) y en Actions aparece una ejecución de *Alfred*.
+
+El token caduca cuando tú digas al crearlo. Ponte un recordatorio para renovarlo, o Alfred dejará de correr solo.
 
 ## Personalízalo
 
