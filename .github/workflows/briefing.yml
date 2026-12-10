@@ -6,13 +6,17 @@ on:
     # winter) sends the daily briefing; every other run is the hourly check, which 
     # sends what is worth seeing now and keeps the rest for the briefing.
     # Minute 7 avoids the top-of-the-hour rush, when Actions delays crons most.
+    # GitHub's cron can be late or skip runs for hours, so an external scheduler
+    # (see the README) can also start this workflow with mode=scheduled. Running
+    # twice in the same hour is harmless: the briefing is sent once a day and the
+    # hourly check never alerts twice about the same story.
     - cron: '7 * * * *'
   workflow_dispatch:
     inputs:
       mode:
-        description: 'preview = noticiero sin guardar nada · daily = cuenta como el noticiero de hoy · hourly = revisión de cada hora ahora'
+        description: 'preview = noticiero sin guardar nada · daily = cuenta como el noticiero de hoy · hourly = revisión de cada hora ahora · scheduled = lo mismo que el cron (para un disparador externo)'
         type: choice
-        options: [preview, daily, hourly]
+        options: [preview, daily, hourly, scheduled]
         default: preview
 
 permissions:
