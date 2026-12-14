@@ -76,6 +76,7 @@ ${interests}
 ${matches}${known}
 Para cada noticia devuelve:
 - id y score: de 1 a 10, cuánto le interesa a ${who} según el interés de su tema. 10 = imprescindible hoy; 7 = merece estar en el noticiero; 4 o menos = no le interesa. Sé exigente: la mayoría deben puntuar bajo.
+  Si la noticia no trata del asunto de su tema (por ejemplo, otro deporte en un tema de fútbol, aunque sea del mismo club), score 1.
 - same_as: si cuenta LA MISMA historia que otra noticia de la lista (el mismo hecho, aunque el titular, el medio o el tema sean distintos), elige la más completa y concreta del grupo y en todas las demás pon same_as con el id de esa. La elegida no lleva same_as.
 
 Si score es 5 o menos, o la noticia lleva same_as, devuelve SOLO id, score y same_as (si aplica). Si es 6 o más, añade además:

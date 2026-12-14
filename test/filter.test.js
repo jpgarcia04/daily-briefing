@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { prefilter, groupDuplicates, canonicalUrl, titleTokens, jaccard } from '../src/pipeline/filter.js';
+import { prefilter, groupDuplicates, canonicalUrl, titleTokens, jaccard, excludeMatcher } from '../src/pipeline/filter.js';
 import { NOW, hoursAgo, profile, item } from './helpers/fixtures.js';
 
 const now = NOW.getTime();
@@ -89,4 +89,26 @@ test('a Google News front-page cluster counts its outlets as sources', () => {
   const story = item({ topic: 'politics', url: 'https://news.google.com/rss/articles/x', extra: { related: 6 } });
   const [c] = prefilter([story], profile, { now }).candidates;
   assert.equal(c.sources, 6);
+});
+
+test('exclude: whole words, accents and case ignored, * for any letters', () => {
+  const m = excludeMatcher(['baloncesto', '*basket', 'Liga Endesa', 'fútbol sala']);
+  assert.equal(m('Dain Dainja se convierte en el nuevo pívot del Barça\n\npiratasdelbasket'), true);
+  assert.equal(m('San Pablo Burgos - Barça: Nueva victoria amplia en Liga  Endesa (88-112)'), true);
+  assert.equal(m('El BALONCESTO azulgrana'), true);
+  assert.equal(m('El Barça de futbol sala gana'), true);
+  assert.equal(m('El Barça gana 6-0 al Málaga'), false);
+  assert.equal(m('Fútbol: el Barça ficha a un delantero'), false); // "fútbol" alone is not "fútbol sala"
+  assert.equal(m('Baloncestos'), false); // whole words only
+  assert.equal(excludeMatcher([])('baloncesto'), false);
+});
+
+test('prefilter drops items whose title or outlet hits the topic exclude list', () => {
+  const custom = { ...profile, topics: { ...profile.topics, football: { ...profile.topics.football, exclude: ['*basket', 'Euroliga'] } } };
+  const basket = item({ topic: 'football', title: 'Dain Dainja se convierte en el nuevo pívot del Barça', publisher: 'piratasdelbasket' });
+  const euro = item({ topic: 'football', title: 'El Barça ficha al pívot que dominará la Euroliga' });
+  const football = item({ topic: 'football', title: 'Fermín, a un gol de su récord realizador en el Barça', publisher: 'Mundo Deportivo' });
+  const otherTopic = item({ topic: 'ai', title: 'Un modelo de IA entrena a un equipo de basket' }); // exclude is per topic
+  const { candidates } = prefilter([basket, euro, football, otherTopic], custom, { now });
+  assert.deepEqual(candidates.map((c) => c.url).sort(), [football.url, otherTopic.url].sort());
 });

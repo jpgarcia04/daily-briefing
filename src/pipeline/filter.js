@@ -42,6 +42,30 @@ export function jaccard(a, b) {
   return shared / (a.size + b.size - shared);
 }
 
+/** @param {string} text */
+const fold = (text) => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+
+/**
+ * Builds a matcher for a topic's `exclude` list: whole words or phrases, accents and
+ * case ignored, `*` standing for any letters ("*basket" matches "Solobasket").
+ * @param {string[]} words
+ * @returns {(text: string) => boolean}
+ */
+export function excludeMatcher(words) {
+  const patterns = words
+    .map((w) => fold(w).trim())
+    .filter(Boolean)
+    .map((w) =>
+      w
+        .split('*')
+        .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+'))
+        .join('[\\p{L}\\p{N}]*'),
+    );
+  if (patterns.length === 0) return () => false;
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${patterns.join('|')})(?![\\p{L}\\p{N}])`, 'u');
+  return (text) => re.test(fold(text));
+}
+
 /** @param {string} url */
 export function canonicalUrl(url) {
   try {
@@ -129,6 +153,9 @@ export function prefilter(items, profile, { now = Date.now(), alreadySent = new 
   const news = [];
   // A match between two followed teams comes from both team sources.
   const matchKeys = new Set();
+  const excluded = new Map(
+    Object.entries(profile.topics).map(([name, t]) => [name, excludeMatcher(t.exclude ?? [])]),
+  );
 
   for (const item of items) {
     const key = item.key || item.url;
@@ -148,6 +175,8 @@ export function prefilter(items, profile, { now = Date.now(), alreadySent = new 
     if (item.extra?.kind === 'live') continue;
 
     if (!item.publishedAt) continue; // undated items would come back every day
+    // Off-topic words (another sport in the football section...): out before the AI.
+    if (excluded.get(item.topic)?.(`${item.title}\n${item.summary}\n${item.publisher ?? ''}`)) continue;
     const ageHours = (now - item.publishedAt.getTime()) / HOUR;
     if (ageHours > topic.max_age_hours || ageHours < -1) continue;
     news.push(item);

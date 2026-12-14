@@ -140,6 +140,9 @@ const Topic = z
     prefilter_cap: z.number().int().positive().default(40),
     always_tags: z.array(z.string()).default([]),
     always_max: z.number().int().nonnegative().default(2),
+    // Words or phrases that rule an item out before the AI sees it (title or outlet).
+    // Whole words, accents and case ignored; * stands for any letters (e.g. "*basket").
+    exclude: z.array(z.string().min(1)).default([]),
     detail: z.enum(['none', 'reason', 'summary']).default('reason'), // line under each headline
     summary_words: z.number().int().min(10).max(120).default(40), // longest summary, in words
     read_article: z.boolean().default(false), // open the article page when the feed has no text
