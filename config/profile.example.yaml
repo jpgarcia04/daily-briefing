@@ -24,7 +24,8 @@ topics:                       # order here = order of sections in the message
       Athletic Club: fichajes y lesiones; estadísticas y datos del equipo y de sus
       jugadores; lo que dicen el club, el entrenador y los jugadores (comunicados,
       ruedas de prensa); análisis de medios importantes. Nada de otros equipos
-      salvo que afecte al Athletic.
+      salvo que afecte al Athletic. Solo fútbol: nada de otros deportes.
+    exclude: [baloncesto, "*basket", balonmano]   # out before the AI: title or outlet
     always_tags: [fichaje, lesion]   # pass even under the threshold...
     always_max: 2                    # ...but at most this many per day
     detail: summary

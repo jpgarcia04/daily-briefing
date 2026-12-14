@@ -166,6 +166,7 @@ Cada tema es una sección del mensaje, en el orden en que aparecen:
 | `max_age_hours` | antigüedad máxima de una noticia | 26 |
 | `prefilter_cap` | candidatas por tema que ve la IA | 40 |
 | `always_tags`, `always_max` | etiquetas que entran aunque no lleguen a la nota (p. ej. `fichaje`, `lesion`), con un máximo diario | `[]`, 2 |
+| `exclude` | palabras o frases que dejan fuera una noticia antes de que la lea la IA, si salen en el titular o en el nombre del medio (p. ej. `baloncesto` o `*basket` en fútbol). Palabras enteras, sin importar tildes ni mayúsculas; `*` vale por cualquier letra | `[]` |
 
 La hora del noticiero va en `briefing_time`. El workflow corre cada hora y la primera ejecución pasada esa
 hora lo manda.
