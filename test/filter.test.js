@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { prefilter, groupDuplicates, canonicalUrl, titleTokens, jaccard, excludeMatcher } from '../src/pipeline/filter.js';
+import { prefilter, groupDuplicates, canonicalUrl, titleTokens, jaccard, excludeMatcher, isExcluded, topicExcluders } from '../src/pipeline/filter.js';
 import { NOW, hoursAgo, profile, item } from './helpers/fixtures.js';
 
 const now = NOW.getTime();
@@ -111,4 +111,12 @@ test('prefilter drops items whose title or outlet hits the topic exclude list', 
   const otherTopic = item({ topic: 'ai', title: 'Un modelo de IA entrena a un equipo de basket' }); // exclude is per topic
   const { candidates } = prefilter([basket, euro, football, otherTopic], custom, { now });
   assert.deepEqual(candidates.map((c) => c.url).sort(), [football.url, otherTopic.url].sort());
+});
+
+test('isExcluded also reads the AI Spanish title and summary of scored items', () => {
+  const custom = { ...profile, topics: { ...profile.topics, football: { ...profile.topics.football, exclude: ['baloncesto'] } } };
+  const excluders = topicExcluders(custom);
+  const scored = item({ topic: 'football', title: 'Dain Dainja confirma su fichaje por el Barcelona', titleEs: 'Dain Dainja confirma su fichaje por el Barcelona de baloncesto' });
+  assert.equal(isExcluded(scored, excluders), true);
+  assert.equal(isExcluded({ ...scored, titleEs: 'El Barça golea al Málaga' }, excluders), false);
 });

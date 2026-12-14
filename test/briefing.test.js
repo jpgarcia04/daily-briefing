@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { runBriefing } from '../src/briefing.js';
+import { runBriefing, isTemporary } from '../src/briefing.js';
 import { parseSources } from '../src/config.js';
 import { NOW, profile, batchSize } from './helpers/fixtures.js';
 
@@ -92,4 +92,12 @@ test('summary topics get a second call that writes the long summaries', async ()
   assert.equal(llmCalls.length, 2);
   assert.match(messages[0], /\n   Resumen largo del lanzamiento\./);
   assert.deepEqual(stats.summaries, { items: 1, written: 1, dropped: 0, pagesRead: 0, blocked: 0, models: ['primary'] });
+});
+
+test('a rate-limited source is temporary and stays out of the message', () => {
+  assert.equal(isTemporary('HTTP 429 Too Many Requests'), true);
+  assert.equal(isTemporary('HTTP 503'), true);
+  assert.equal(isTemporary('HTTP 404 Not Found'), false);
+  assert.equal(isTemporary('Missing FOOTBALL_DATA_TOKEN secret'), false);
+  assert.equal(isTemporary(undefined), false);
 });

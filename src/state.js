@@ -46,7 +46,7 @@ export const RETENTION_DAYS = 45;
 export const SEEN_DAYS = 4;
 /** The briefing empties the pool every day; this only guards against a briefing that never ran. */
 export const POOL_HOURS = 48;
-export const RECENT_HOURS = 36;
+export const RECENT_HOURS = 7 * 24; // a week: a story told on Monday is not news again on Thursday
 
 /** @returns {State} */
 export const emptyState = () => ({

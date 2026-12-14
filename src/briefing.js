@@ -7,6 +7,9 @@ import { writeSummaries } from './pipeline/write.js';
 import { composeBriefing } from './pipeline/compose.js';
 
 /** @typedef {import('./config.js').Profile} Profile */
+
+/** @param {string | undefined} error */
+export const isTemporary = (error) => /\bHTTP (429|503)\b/.test(error ?? '');
 /** @typedef {import('./config.js').Source} Source */
 /** @typedef {import('./pipeline/score.js').Scored} Scored */
 
@@ -70,7 +73,9 @@ export async function runBriefing({ profile, sources, env = process.env, fetchIm
     now,
     timeZone: profile.timezone,
     name: profile.name,
-    failedSources: failed.map((r) => r.source.id),
+    // A 429/503 (Google News rate limit, a busy server) passes by itself and the next hourly
+    // check reads that source again: only a source that is really broken goes in the message.
+    failedSources: failed.filter((r) => !isTemporary(r.error)).map((r) => r.source.id),
     noAiReason,
   });
 

@@ -84,7 +84,7 @@ test('version 1 state files are upgraded; seen, pool and recent age out', async 
     ...emptyState(),
     seen: { old: days(5), fresh: days(1) },
     pool: { old: { scoredAt: days(3) }, fresh: { scoredAt: days(0.5) } },
-    recent: [{ title: 'old', at: days(2) }, { title: 'fresh', at: days(0.5) }],
+    recent: [{ title: 'old', at: days(8) }, { title: 'fresh', at: days(6) }], // a week of told stories
   }, now);
   assert.deepEqual(Object.keys(pruned.seen), ['fresh']);
   assert.deepEqual(Object.keys(pruned.pool), ['fresh']);
