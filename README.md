@@ -166,7 +166,7 @@ Cada tema es una sección del mensaje, en el orden en que aparecen:
 | `max_age_hours` | antigüedad máxima de una noticia | 26 |
 | `prefilter_cap` | candidatas por tema que ve la IA | 40 |
 | `always_tags`, `always_max` | etiquetas que entran aunque no lleguen a la nota (p. ej. `fichaje`, `lesion`), con un máximo diario | `[]`, 2 |
-| `exclude` | palabras o frases que dejan fuera una noticia antes de que la lea la IA, si salen en el titular o en el nombre del medio (p. ej. `baloncesto` o `*basket` en fútbol). Palabras enteras, sin importar tildes ni mayúsculas; `*` vale por cualquier letra | `[]` |
+| `exclude` | palabras o frases que dejan fuera una noticia antes de que la lea la IA y otra vez al elegir el noticiero, si salen en el titular, en el nombre del medio o en el titular y el resumen que escribe la IA (p. ej. `baloncesto` o `*basket` en fútbol). Palabras enteras, sin importar tildes ni mayúsculas; `*` vale por cualquier letra | `[]` |
 
 La hora del noticiero va en `briefing_time`. El workflow corre cada hora y la primera ejecución pasada esa
 hora lo manda.
@@ -197,7 +197,7 @@ Añadir una fuente es añadir un bloque. Cada una lleva `id`, `type` y `topic` (
 | `hackernews` | `min_points`, `window_hours` | lo más votado del día |
 | `github_releases` | `repo` | `nodejs/node` |
 | `github_commits` | `repo`, `path`, `since_days` | repos sin releases |
-| `football` | `team` (o `team_id`), `competition` | resultados y próximo partido |
+| `football` | `team` (o `team_id`), `competition`; opcional `espn` (`team_id` de ESPN y `leagues`, p. ej. `esp.copa_del_rey`, `esp.super_cup`) para las copas que el plan gratis de football-data no cubre | resultados y próximo partido |
 
 Prueba tus fuentes con *Comprobar fuentes* antes de usarlas.
 

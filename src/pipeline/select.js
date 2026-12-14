@@ -1,5 +1,7 @@
 // @ts-check
 
+import { isExcluded, topicExcluders } from './filter.js';
+
 /** @typedef {import('./score.js').Scored} Scored */
 /** @typedef {import('../sources/index.js').Item} Item */
 /** @typedef {import('../config.js').Profile} Profile */
@@ -33,9 +35,12 @@ const NO_AI_SKIP_THRESHOLD = 9; // topics this strict (politics) stay silent wit
 export function selectSections(scored, matches, profile, { aiUsed }) {
   /** @type {Section[]} */
   const sections = [];
+  // Checked again here: pooled items may have been scored before the list changed,
+  // and the AI's Spanish title often names the sport ("...del Barcelona de baloncesto").
+  const excluders = topicExcluders(profile);
 
   for (const [name, topic] of Object.entries(profile.topics)) {
-    const pool = scored.filter((s) => s.topic === name);
+    const pool = scored.filter((s) => s.topic === name && !isExcluded(s, excluders));
     /** @type {Scored[]} */
     let items;
 

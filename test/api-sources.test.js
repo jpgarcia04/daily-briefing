@@ -2,7 +2,7 @@ import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fetchHackerNews } from '../src/sources/hackernews.js';
 import { fetchGithubReleases, fetchGithubCommits } from '../src/sources/github.js';
-import { fetchFootball, clearTeamsCache } from '../src/sources/football.js';
+import { fetchFootball, clearTeamsCache, espnMatch } from '../src/sources/football.js';
 
 /**
  * Fake fetch: routes by URL substring to a JSON body, or to error(status, body).
@@ -153,4 +153,65 @@ test('API error messages are surfaced', async () => {
     fetchFootball(footballSource(), { fetchImpl: impl, env: { FOOTBALL_DATA_TOKEN: 'k' } }),
     /HTTP 403.*restricted/,
   );
+});
+
+// ---------- football + ESPN cups ----------
+
+const espnEvent = (id, date, state, home, away, scores = [undefined, undefined]) => ({
+  id,
+  date,
+  league: { abbreviation: 'Copa del Rey' },
+  competitions: [
+    {
+      status: { type: { state, completed: state === 'post', name: state === 'post' ? 'STATUS_FULL_TIME' : 'STATUS_SCHEDULED' } },
+      competitors: [
+        { homeAway: 'home', team: { displayName: home, shortDisplayName: home }, score: scores[0] },
+        { homeAway: 'away', team: { displayName: away, shortDisplayName: away }, score: scores[1] },
+      ],
+    },
+  ],
+});
+
+test('football adds cup matches from ESPN: the cup tie comes before the league match', async () => {
+  const { impl, calls } = router({
+    '/teams/81/matches': MATCHES,
+    'esp.copa_del_rey/teams/83/schedule?fixture=true': { events: [espnEvent('401938080', '2026-12-11T20:00Z', 'pre', 'Real Zaragoza', 'Barcelona')] },
+    'esp.copa_del_rey/teams/83/schedule': { events: [espnEvent('401900001', '2026-10-29T19:00Z', 'post', 'Guadalajara', 'Barcelona', [{ value: 0, displayValue: '0' }, '4'])] },
+  });
+  const items = await fetchFootball(footballSource({ team_id: 81, espn: { team_id: 83, leagues: ['esp.copa_del_rey'] } }), {
+    fetchImpl: impl,
+    env: { FOOTBALL_DATA_TOKEN: 'k' },
+    now: NOW,
+  });
+  assert.equal(calls.filter((c) => c.url.includes('site.api.espn.com')).length, 2);
+  const next = items.find((i) => i.extra.kind === 'next');
+  assert.match(next.title, /^Próximo partido: Real Zaragoza - Barcelona \(.+21:00\) · Copa del Rey$/);
+  assert.equal(next.key, 'football-data:espn-401938080:next');
+  // the last result is still the newest one of all (Barça - Man City, 8 Dec)
+  assert.match(items.find((i) => i.extra.kind === 'last').title, /Man City/);
+});
+
+test('football keeps the league matches when ESPN fails, and skips an ESPN match football-data already has', async () => {
+  const failing = router({ '/teams/81/matches': MATCHES, 'site.api.espn.com': error(500, {}) });
+  const items = await fetchFootball(footballSource({ team_id: 81, espn: { team_id: 83, leagues: ['esp.copa_del_rey'] } }), {
+    fetchImpl: failing.impl, env: { FOOTBALL_DATA_TOKEN: 'k' }, now: NOW,
+  });
+  assert.deepEqual(items.map((i) => i.key), ['football-data:2:last', 'football-data:3:next']);
+
+  const twice = router({
+    '/teams/81/matches': MATCHES,
+    'schedule?fixture=true': { events: [espnEvent('9', '2026-12-13T20:00Z', 'pre', 'Barcelona', 'Real Madrid')] },
+    'schedule': { events: [] },
+  });
+  const again = await fetchFootball(footballSource({ team_id: 81, espn: { team_id: 83, leagues: ['uefa.champions'] } }), {
+    fetchImpl: twice.impl, env: { FOOTBALL_DATA_TOKEN: 'k' }, now: NOW,
+  });
+  assert.equal(again.find((i) => i.extra.kind === 'next').key, 'football-data:3:next');
+});
+
+test('espnMatch reads string, number and object scores', () => {
+  const m = espnMatch(espnEvent('1', '2026-10-29T19:00Z', 'post', 'A', 'B', ['2', { value: 1 }]), 'esp.copa_del_rey');
+  assert.deepEqual(m.score.fullTime, { home: 2, away: 1 });
+  assert.equal(m.status, 'FINISHED');
+  assert.equal(m.competition.name, 'Copa del Rey');
 });

@@ -119,6 +119,9 @@ sources:
     topic: football
     provider: football-data
     team: Athletic Club           # looked up in LaLiga (competition: PD); or set team_id
+    espn:                         # optional: Copa del Rey and Supercopa (not in football-data's free plan)
+      team_id: 93                 # number in espn.com/soccer/team/_/id/93
+      leagues: [esp.copa_del_rey, esp.super_cup]
 
   # ---------- Hardware (example: a PC with an NVIDIA card) ----------
   - id: nvidia-geforce-news      # includes every Game Ready Driver post

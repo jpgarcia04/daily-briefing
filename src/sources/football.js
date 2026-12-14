@@ -9,6 +9,8 @@ const API = 'https://api.football-data.org/v4';
 const UPCOMING = new Set(['SCHEDULED', 'TIMED', 'POSTPONED']);
 const LIVE = new Set(['IN_PLAY', 'PAUSED', 'EXTRA_TIME', 'PENALTY_SHOOTOUT']);
 const COMPETITION_NAMES = { PD: 'LaLiga', CL: 'Champions League', CDR: 'Copa del Rey' };
+const ESPN = 'https://site.api.espn.com/apis/site/v2/sports/soccer';
+const ESPN_LEAGUE_NAMES = { 'esp.copa_del_rey': 'Copa del Rey', 'esp.super_cup': 'Supercopa' };
 
 /** @param {string} s */
 const normalise = (s) =>
@@ -122,6 +124,66 @@ function matchItem(source, match, kind) {
   };
 }
 
+/** @param {any} score ESPN gives a number, a string or { value, displayValue }. */
+function espnScore(score) {
+  const raw = typeof score === 'object' && score !== null ? (score.value ?? score.displayValue) : score;
+  const n = Number(raw);
+  return raw === undefined || raw === null || raw === '' || Number.isNaN(n) ? null : n;
+}
+
+/**
+ * One ESPN schedule event in football-data's match shape, so both lists merge.
+ * @param {any} event
+ * @param {string} league
+ */
+export function espnMatch(event, league) {
+  const comp = event.competitions?.[0] ?? {};
+  const status = comp.status?.type ?? event.status?.type ?? {};
+  const side = (/** @type {string} */ where) => comp.competitors?.find((c) => c.homeAway === where) ?? {};
+  const home = side('home');
+  const away = side('away');
+  const state =
+    status.name === 'STATUS_POSTPONED'
+      ? 'POSTPONED'
+      : status.state === 'in'
+        ? 'IN_PLAY'
+        : status.state === 'post' && status.completed !== false
+          ? 'FINISHED'
+          : 'TIMED';
+  return {
+    id: `espn-${event.id}`,
+    utcDate: event.date,
+    status: state,
+    competition: { name: ESPN_LEAGUE_NAMES[/** @type {keyof typeof ESPN_LEAGUE_NAMES} */ (league)] ?? event.league?.abbreviation ?? league },
+    homeTeam: { shortName: home.team?.shortDisplayName || home.team?.displayName },
+    awayTeam: { shortName: away.team?.shortDisplayName || away.team?.displayName },
+    score: { fullTime: { home: espnScore(home.score), away: espnScore(away.score) } },
+  };
+}
+
+/**
+ * Cup matches from ESPN: upcoming (fixture=true) and played. A failing league is skipped:
+ * the league matches from football-data still go out.
+ * @param {NonNullable<FootballSource['espn']>} espn
+ * @param {typeof fetch | undefined} fetchImpl
+ */
+async function fetchEspnMatches(espn, fetchImpl) {
+  const lists = await Promise.all(
+    espn.leagues.flatMap((league) =>
+      ['?fixture=true', ''].map((query) =>
+        fetchJson(`${ESPN}/${league}/teams/${espn.team_id}/schedule${query}`, { fetchImpl })
+          .then((d) => (d.events ?? []).map((/** @type {any} */ e) => espnMatch(e, league)))
+          .catch((error) => {
+            console.warn(`ESPN ${league}: ${error instanceof Error ? error.message : error}`);
+            return [];
+          }),
+      ),
+    ),
+  );
+  const byId = new Map(lists.flat().filter((m) => m.utcDate).map((m) => [m.id, m]));
+  return [...byId.values()];
+}
+
 /**
  * Next and/or last match of a team. Fetches the whole season (about 50 matches
  * at most) in one call and picks client-side, so it works across breaks of any length.
@@ -136,7 +198,13 @@ export async function fetchFootball(source, ctx = {}) {
   const data = await fetchJson(`${API}/teams/${teamId}/matches`, http);
   const now = ctx.now ?? Date.now();
 
-  const matches = [...(data.matches ?? [])].sort(
+  const own = data.matches ?? [];
+  // A cup match ESPN also lists under a league football-data covers would show twice.
+  const sameKickoff = (/** @type {any} */ m) =>
+    own.some((o) => Math.abs(new Date(o.utcDate).getTime() - new Date(m.utcDate).getTime()) < 3 * 3_600_000);
+  const cups = source.espn ? (await fetchEspnMatches(source.espn, ctx.fetchImpl)).filter((m) => !sameKickoff(m)) : [];
+
+  const matches = [...own, ...cups].sort(
     (a, b) => new Date(a.utcDate).getTime() - new Date(b.utcDate).getTime(),
   );
 

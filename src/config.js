@@ -42,6 +42,15 @@ const FootballSource = z
     team_id: z.number().int().positive().optional(), // skips the name lookup
     competition: z.string().default('PD'), // where to look the team up by name
     include: z.array(z.enum(['next', 'last'])).default(['next', 'last']),
+    // Cups the free football-data plan does not cover (Copa del Rey, Supercopa), from ESPN's
+    // public schedule. team_id is the number in espn.com/soccer/team/_/id/83.
+    espn: z
+      .object({
+        team_id: z.number().int().positive(),
+        leagues: z.array(z.string().regex(/^[a-z0-9_.]+$/)).min(1), // e.g. esp.copa_del_rey, esp.super_cup
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 

@@ -66,6 +66,26 @@ export function excludeMatcher(words) {
   return (text) => re.test(fold(text));
 }
 
+/**
+ * One matcher per topic, from each topic's `exclude` list.
+ * @param {Profile} profile
+ * @returns {Map<string, (text: string) => boolean>}
+ */
+export function topicExcluders(profile) {
+  return new Map(Object.entries(profile.topics).map(([name, t]) => [name, excludeMatcher(t.exclude ?? [])]));
+}
+
+/**
+ * Whether an item (raw or already scored) hits its topic's exclude list. Scored items
+ * are checked on the AI's Spanish title and summary too, which often name the sport.
+ * @param {Item & { titleEs?: string, summaryEs?: string }} item
+ * @param {Map<string, (text: string) => boolean>} excluders
+ */
+export function isExcluded(item, excluders) {
+  const text = [item.title, item.titleEs, item.summary, item.summaryEs, item.publisher].filter(Boolean).join('\n');
+  return excluders.get(item.topic)?.(text) ?? false;
+}
+
 /** @param {string} url */
 export function canonicalUrl(url) {
   try {
@@ -153,9 +173,7 @@ export function prefilter(items, profile, { now = Date.now(), alreadySent = new 
   const news = [];
   // A match between two followed teams comes from both team sources.
   const matchKeys = new Set();
-  const excluded = new Map(
-    Object.entries(profile.topics).map(([name, t]) => [name, excludeMatcher(t.exclude ?? [])]),
-  );
+  const excluders = topicExcluders(profile);
 
   for (const item of items) {
     const key = item.key || item.url;
@@ -176,7 +194,7 @@ export function prefilter(items, profile, { now = Date.now(), alreadySent = new 
 
     if (!item.publishedAt) continue; // undated items would come back every day
     // Off-topic words (another sport in the football section...): out before the AI.
-    if (excluded.get(item.topic)?.(`${item.title}\n${item.summary}\n${item.publisher ?? ''}`)) continue;
+    if (isExcluded(item, excluders)) continue;
     const ageHours = (now - item.publishedAt.getTime()) / HOUR;
     if (ageHours > topic.max_age_hours || ageHours < -1) continue;
     news.push(item);

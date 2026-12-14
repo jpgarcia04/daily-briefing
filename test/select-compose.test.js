@@ -116,3 +116,13 @@ test('double-encoded entities are decoded too', () => {
   const [message] = composeBriefing(selectSections([entry], [], profile, { aiUsed: true }), { now: NOW, timeZone: 'Europe/Madrid' });
   assert.match(message, />Agentes "Minis"<\/a>/);
 });
+
+test('selection drops excluded items, also pooled ones scored before the list changed', () => {
+  const custom = { ...profile, topics: { ...profile.topics, football: { ...profile.topics.football, exclude: ['baloncesto'] } } };
+  const items = [
+    scored({ topic: 'football', score: 8, tags: ['fichaje'], title: 'Dain Dainja confirma su fichaje', titleEs: 'Dain Dainja confirma su fichaje por el Barcelona de baloncesto' }),
+    scored({ topic: 'football', score: 7, title: 'El Barça golea al Málaga' }),
+  ];
+  const [football] = selectSections(items, [], custom, { aiUsed: true });
+  assert.deepEqual(football.items.map((i) => i.title), ['El Barça golea al Málaga']);
+});

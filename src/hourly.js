@@ -1,6 +1,6 @@
 // @ts-check
 import { collectAll } from './collect.js';
-import { prefilter } from './pipeline/filter.js';
+import { prefilter, isExcluded, topicExcluders } from './pipeline/filter.js';
 import { scoreCandidates } from './pipeline/score.js';
 import { writeSummaries } from './pipeline/write.js';
 import { composeAlert } from './pipeline/compose.js';
@@ -111,7 +111,9 @@ export async function runHourly({ profile, sources, state, env = process.env, fe
   const sentToday = state.alerts.date === today ? state.alerts.count : 0;
   const maxAgeMs = alerts.max_age_hours * 3_600_000;
   const perTopic = new Map();
+  const excluders = topicExcluders(profile);
   const worthNow = scored.items
+    .filter((s) => !isExcluded(s, excluders))
     .filter((s) => s.aiScore != null && s.score >= (profile.topics[s.topic]?.alert_min_score ?? alerts.min_score))
     .filter((s) => s.publishedAt && now.getTime() - s.publishedAt.getTime() <= maxAgeMs)
     .sort((a, b) => b.score - a.score)
@@ -150,7 +152,7 @@ export async function runHourly({ profile, sources, state, env = process.env, fe
 
   const alertedKeys = new Set(result.alertedKeys);
   for (const item of scored.items) {
-    if (alertedKeys.has(item.key) || !worthPooling(item, profile)) continue;
+    if (alertedKeys.has(item.key) || !worthPooling(item, profile) || isExcluded(item, excluders)) continue;
     result.pool[item.key] = toPoolEntry(item, now);
   }
   result.stats.pooled = Object.keys(result.pool).length;
