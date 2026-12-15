@@ -84,11 +84,12 @@ function fakeSite({ robots = 'User-agent: *\nDisallow: /private/\n', robotsStatu
   return { fetchImpl, calls };
 }
 
-test('read: enough feed text or a Google News link never opens the page', async () => {
+test('read: enough feed text, an unresolved Google News link or GitHub never open the page', async () => {
   const { fetchImpl, calls } = fakeSite();
   const full = await readArticle(item({ content: 'x'.repeat(ENOUGH_TEXT) }), { fetchImpl });
   assert.equal(full.from, 'feed');
-  const gnews = await readArticle(item({ url: 'https://news.google.com/rss/articles/abc', summary: 'poco' }), { fetchImpl });
+  const resolveImpl = async () => null;
+  const gnews = await readArticle(item({ url: 'https://news.google.com/rss/articles/abc', summary: 'poco' }), { fetchImpl, resolveImpl });
   assert.deepEqual(gnews, { text: 'poco', from: 'feed' });
   const gh = await readArticle(item({ url: 'https://github.com/nodejs/node/releases/tag/v26.0.0' }), { fetchImpl });
   assert.equal(gh.from, 'feed');
@@ -120,4 +121,15 @@ test('read: robots.txt disallow, 5xx robots or a failing page keep the feed text
 
   const paywall = fakeSite({ pageStatus: 403 });
   assert.deepEqual(await readArticle(item({ url: 'https://pay.test/x', summary: 'poco' }), { fetchImpl: paywall.fetchImpl }), { text: 'poco', from: 'feed' });
+});
+
+test('read: a Google News link is followed to the publisher page and read there', async () => {
+  const { fetchImpl, calls } = fakeSite();
+  const seen = [];
+  const resolveImpl = async (url) => (seen.push(url), 'https://blog.test/real');
+  const r = await readArticle(item({ url: 'https://news.google.com/rss/articles/abc?oc=5' }), { fetchImpl, resolveImpl });
+  assert.equal(r.from, 'page');
+  assert.match(r.text, /Frase número 2/);
+  assert.deepEqual(seen, ['https://news.google.com/rss/articles/abc?oc=5']);
+  assert.ok(calls.includes('https://blog.test/real'));
 });

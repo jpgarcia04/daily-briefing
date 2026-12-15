@@ -162,7 +162,7 @@ Cada tema es una sección del mensaje, en el orden en que aparecen:
 | `max_items` | máximo de noticias en la sección | — |
 | `detail` | qué va debajo del titular: `summary`, `reason` (una línea de por qué te importa) o `none` | `reason` |
 | `summary_words` | largo máximo del resumen, en palabras | 40 |
-| `read_article` | abrir la página del artículo si el feed trae poco texto | `false` |
+| `read_article` | abrir la página del artículo si el feed trae poco texto (con Google News, la del medio que hay detrás del enlace) | `false` |
 | `max_age_hours` | antigüedad máxima de una noticia | 26 |
 | `prefilter_cap` | candidatas por tema que ve la IA | 40 |
 | `always_tags`, `always_max` | etiquetas que entran aunque no lleguen a la nota (p. ej. `fichaje`, `lesion`), con un máximo diario | `[]`, 2 |

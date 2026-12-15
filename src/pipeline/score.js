@@ -58,7 +58,7 @@ export function systemPrompt(profile, topics, context = {}) {
     extras.push(`- reason (solo temas ${reasonTopics.join(', ')}): por qué le importa a ${who}, en 12 palabras como mucho, concreto (nada de "noticia relevante").`);
   }
   if (summaryTopics.length > 0) {
-    extras.push(`- summary_es (solo temas ${summaryTopics.join(', ')}): 1 frase clara, 25 palabras como mucho: qué es exactamente o qué ha pasado. Usa SOLO la información del titular y el resumen recibidos; no inventes cifras, nombres ni detalles.`);
+    extras.push(`- summary_es (solo temas ${summaryTopics.join(', ')}): 1 frase, 25 palabras como mucho, con los detalles del resumen recibido que el titular NO dice (quién, cuánto, cuándo, por qué). Va debajo del titular: nunca lo repitas con otras palabras. Si no hay resumen o no añade nada al titular, "". Usa SOLO la información recibida; no inventes cifras, nombres ni detalles.`);
   }
 
   const matches = context.matches?.length

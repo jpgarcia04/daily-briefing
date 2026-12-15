@@ -2,6 +2,7 @@
 import { USER_AGENT, fetchText } from '../http.js';
 import { stripHtml } from '../lib/html.js';
 import { isGoogleNews } from './filter.js';
+import { resolveGoogleNewsUrl } from '../sources/google-news.js';
 
 /** @typedef {import('../sources/index.js').Item} Item */
 
@@ -181,18 +182,22 @@ export function extractArticle(html) {
 
 /**
  * The best text available to summarise an item: what the feed gave if it is enough,
- * otherwise the article page, when robots.txt allows it. Never throws.
+ * otherwise the article page (behind the Google News redirect, for its links), when
+ * robots.txt allows it. Never throws.
  *
  * @param {Item} item
- * @param {{ fetchImpl?: typeof fetch, robots?: Map<string, Promise<RobotsRule[]>> }} [ctx]
+ * @param {{ fetchImpl?: typeof fetch, robots?: Map<string, Promise<RobotsRule[]>>, resolveImpl?: typeof resolveGoogleNewsUrl }} [ctx]
  * @returns {Promise<ArticleText>}
  */
 export async function readArticle(item, ctx = {}) {
   const own = item.content || item.summary || '';
-  if (own.length >= ENOUGH_TEXT || isGoogleNews(item)) return { text: own, from: 'feed' };
+  if (own.length >= ENOUGH_TEXT) return { text: own, from: 'feed' };
+  // Google News only links to its own redirect: find the publisher's page behind it.
+  const target = isGoogleNews(item) ? await (ctx.resolveImpl ?? resolveGoogleNewsUrl)(item.url, { fetchImpl: ctx.fetchImpl }) : item.url;
+  if (!target) return { text: own, from: 'feed' };
   let url;
   try {
-    url = new URL(item.url);
+    url = new URL(target);
   } catch {
     return { text: own, from: 'feed' };
   }

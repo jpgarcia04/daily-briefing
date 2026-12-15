@@ -1,5 +1,6 @@
 // @ts-check
 import { decodeEntities, visibleLength } from '../lib/html.js';
+import { addsToTitle } from '../lib/adds.js';
 
 /** @typedef {import('./select.js').Section} Section */
 
@@ -85,7 +86,10 @@ export function composeAlert(sections, { now, timeZone }) {
  */
 function detailLine(item, detail) {
   if (detail === 'none') return '';
-  if (detail === 'summary' && item.summaryEs) return `\n   ${plain(item.summaryEs)}`;
+  // A summary that only says the headline again is left out: the headline is right above it.
+  if (detail === 'summary' && item.summaryEs && addsToTitle(item.summaryEs, item.titleEs || item.title)) {
+    return `\n   ${plain(item.summaryEs)}`;
+  }
   return item.reason ? `\n   ↳ ${plain(item.reason)}` : '';
 }
 
