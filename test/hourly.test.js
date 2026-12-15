@@ -39,7 +39,7 @@ function world({ items = [['Lab releases Model X', 'https://lab.test/x', 1], ['L
       const lines = body.messages[1].content.split('\n').slice(1).map((l) => JSON.parse(l));
       const writing = body.messages[0].content.includes('Eres el redactor');
       const reply = lines.map((l) => {
-        if (writing) return { id: l.id, summary_es: `Resumen de ${l.titular}` };
+        if (writing) return { id: l.id, summary_es: `Detalles: sale hoy, gratis, con contexto de un millón de tokens (${l.id})` };
         const hit = Object.keys(scores).find((k) => l.titular.includes(k));
         const tag = Object.keys(tags).find((k) => l.titular.includes(k));
         return { id: l.id, score: hit ? scores[hit] : 2, title_es: l.titular, summary_es: 'corto', tags: tag ? tags[tag] : [] };
@@ -66,7 +66,7 @@ test('hourly: sends what is worth seeing now, with sound for a big launch, and p
   assert.equal(calls.length, 2); // scoring + summary of the alert
   assert.equal(result.messages.length, 1);
   assert.match(result.messages[0], /🔔 <b>Para ahora<\/b> · 13:00/);
-  assert.match(result.messages[0], /🤖 <b>IA<\/b>\n• <a href="https:\/\/lab\.test\/x">Lab releases Model X<\/a> <i>\(The Lab\)<\/i>\n   Resumen de Lab releases Model X/);
+  assert.match(result.messages[0], /🤖 <b>IA<\/b>\n• <a href="https:\/\/lab\.test\/x">Lab releases Model X<\/a> <i>\(The Lab\)<\/i>\n   Detalles: sale hoy, gratis, con contexto de un millón de tokens/);
   assert.equal(result.silent, false); // lanzamiento with 9
   assert.deepEqual(result.alertedKeys, ['https://lab.test/x']);
   assert.deepEqual(Object.keys(result.pool), ['https://lab.test/paper']); // 6 = threshold 7 - 1; the 2 is dropped
@@ -145,9 +145,9 @@ test('briefing: pooled items are chosen even when the model fails now', async ()
 });
 
 test('alert message groups items by section, like the briefing', () => {
-  const item = { ...candidate({ topic: 'ai' }), titleEs: 'Titular', summaryEs: 'Resumen.', aiScore: 9, score: 9, reason: '', tags: [] };
+  const item = { ...candidate({ topic: 'ai' }), titleEs: 'Titular', summaryEs: 'Resumen con datos: sale hoy, gratis y sin lista de espera.', aiScore: 9, score: 9, reason: '', tags: [] };
   const [message] = composeAlert([{ name: 'ai', topic: { ...profile.topics.ai, detail: 'summary' }, matches: [], items: [item] }], { now: NOW, timeZone: 'Europe/Madrid' });
-  assert.match(message, /^🔔 <b>Para ahora<\/b> · 13:00\n\n🤖 <b>IA<\/b>\n• <a href="[^"]+">Titular<\/a> <i>\([^)]+\)<\/i>\n   Resumen\.$/);
+  assert.match(message, /^🔔 <b>Para ahora<\/b> · 13:00\n\n🤖 <b>IA<\/b>\n• <a href="[^"]+">Titular<\/a> <i>\([^)]+\)<\/i>\n   Resumen con datos: sale hoy, gratis y sin lista de espera\.$/);
 });
 
 test('hourly: the very first check only pools, it never sends a burst', async () => {

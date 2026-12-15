@@ -93,9 +93,9 @@ test('visibleLength ignores tags and counts entities as one character', () => {
 test('the line under each headline follows the topic detail setting', () => {
   const base = { aiUsed: true };
   const withDetail = (detail) => ({ ...profile, topics: { ai: { ...profile.topics.ai, detail } } });
-  const entry = scored({ topic: 'ai', score: 9, titleEs: 'T', reason: 'Motivo', summaryEs: 'Resumen claro.' });
+  const entry = scored({ topic: 'ai', score: 9, titleEs: 'T', reason: 'Motivo', summaryEs: 'Resumen claro: sale hoy, gratis y con nuevas funciones.' });
   const render = (detail) => composeBriefing(selectSections([entry], [], withDetail(detail), base), { now: NOW, timeZone: 'Europe/Madrid' })[0];
-  assert.match(render('summary'), /<\/a> <i>\(.+\)<\/i>\n   Resumen claro\./);
+  assert.match(render('summary'), /<\/a> <i>\(.+\)<\/i>\n   Resumen claro: sale hoy, gratis y con nuevas funciones\./);
   assert.match(render('reason'), /\n   ↳ Motivo/);
   assert.doesNotMatch(render('none'), /Motivo|Resumen/);
   // summary topic without a summary falls back to the reason
@@ -103,8 +103,16 @@ test('the line under each headline follows the topic detail setting', () => {
   assert.match(composeBriefing(selectSections([noSummary], [], withDetail('summary'), base), { now: NOW, timeZone: 'Europe/Madrid' })[0], /↳ Motivo/);
 });
 
+test('a summary that only repeats the headline is left out', () => {
+  const summaryProfile = { ...profile, topics: { ai: { ...profile.topics.ai, detail: 'summary' } } };
+  const entry = scored({ topic: 'ai', score: 9, titleEs: 'Meta se cae en todo el mundo', reason: '', summaryEs: 'Meta se ha caído en todo el mundo.' });
+  const [message] = composeBriefing(selectSections([entry], [], summaryProfile, { aiUsed: true }), { now: NOW, timeZone: 'Europe/Madrid' });
+  assert.match(message, /Meta se cae en todo el mundo/);
+  assert.doesNotMatch(message, /ha caído/);
+});
+
 test('entities from feeds or model replies are shown as characters, never literally', () => {
-  const entry = scored({ topic: 'ai', score: 9, titleEs: 'Raphinha: &#34;Fantástico&#34; & más', summaryEs: 'Versión &#39;Lithium&#39; <b>ya</b>', publisher: 'A &amp; B' });
+  const entry = scored({ topic: 'ai', score: 9, titleEs: 'Raphinha: &#34;Fantástico&#34; & más', summaryEs: 'Versión &#39;Lithium&#39; <b>ya</b> disponible hoy para todos los usuarios', publisher: 'A &amp; B' });
   const withSummary = { ...profile, topics: { ai: { ...profile.topics.ai, detail: 'summary' } } };
   const [message] = composeBriefing(selectSections([entry], [], withSummary, { aiUsed: true }), { now: NOW, timeZone: 'Europe/Madrid' });
   assert.match(message, />Raphinha: "Fantástico" &amp; más<\/a> <i>\(A &amp; B\)<\/i>/);

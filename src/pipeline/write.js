@@ -49,13 +49,17 @@ ${lines}
 
 Primero, repetidas: si una noticia cuenta LA MISMA historia que otra de la lista (el mismo hecho, aunque cambien el medio, el idioma, el tema o el enfoque), quédate con la más completa y en las demás pon same_as con su id y summary_es vacío.
 
-Después, para cada noticia que se queda, escribe summary_es en español de España:
-- Lo que el titular no dice: qué es o qué ha pasado, con los datos concretos que importan (nombres, versiones, cifras, fechas).
-- Si el largo lo permite, qué cambia o para qué le sirve a ${who}, según lo que le interesa.
-- Respeta el largo máximo de su tema. Con 25 palabras o menos, una sola frase.
-- Usa SOLO la información del titular y del texto recibidos. No inventes nada.
-- Si el texto no aporta nada que no diga ya el titular, deja summary_es vacío (""). Nunca repitas el titular con otras palabras.
+Después, para cada noticia que se queda, escribe summary_es en español de España. Se muestra justo debajo del titular, así que ${who} ya ha leído el titular cuando lo lee:
+- Solo lo que el titular NO dice: los detalles concretos del texto (quién, cuánto, cuándo, cómo, por qué, qué viene después) y por qué importa o qué cambia para ${who}, según lo que le interesa.
+- Prohibido repetir el titular con otras palabras, aunque sea en parte. No vuelvas a contar el hecho del titular: dalo por sabido y sigue desde ahí.
+- Respeta el largo máximo de su tema.
+- Usa SOLO la información del texto recibido. No inventes nada ni lo completes con lo que sepas tú.
+- Si no hay texto, o el texto no aporta nada que no diga ya el titular, deja summary_es vacío (""). Vacío es mejor que repetir.
 - No empieces con "Esta noticia", "El artículo" o parecido. Sin opiniones ni adornos. Texto plano, sin HTML.
+
+Ejemplo (inventado). Titular: "La empresa Solaria Norte abrirá una fábrica de paneles en Jaén".
+Mal (repite el titular): "Solaria Norte construirá en Jaén una planta para fabricar paneles solares."
+Bien (aporta): "Invertirá 120 millones y creará 400 empleos; abrirá en 2028 y será la mayor de Andalucía, según la Junta."
 
 Responde SOLO con JSON con esta forma exacta, con una entrada por cada noticia recibida:
 {"items":[{"id":0,"summary_es":"..."},{"id":1,"summary_es":"","same_as":0},{"id":2,"summary_es":""}]}`;
