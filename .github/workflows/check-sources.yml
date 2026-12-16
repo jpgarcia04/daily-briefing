@@ -15,12 +15,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Run by hand: check the real sources. On a PR: the example catalogue
       # (PRs never get the data repo key).
       - name: Check out the private data repo
         if: github.event_name == 'workflow_dispatch'
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Defaults to <owner>/alfred-data; set the repository variable ALFRED_DATA_REPO to change it.
           repository: ${{ vars.ALFRED_DATA_REPO || format('{0}/alfred-data', github.repository_owner) }}
