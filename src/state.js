@@ -33,10 +33,12 @@ import { createHash } from 'node:crypto';
  * @typedef {object} State
  * @property {2} version
  * @property {string | null} lastBriefing Local date (YYYY-MM-DD) of the last daily briefing.
- * @property {Record<string, string>} sent Item key -> ISO time it was sent (briefing or alert).
+ * @property {Record<string, string>} sent Hashed item key (see hashKey) -> ISO time it was sent (briefing
+ *   or alert). Files written before keys were hashed still hold plain keys: both are read.
  * @property {Record<string, string>} seen Hashed item key (see hashKey) -> ISO time the AI scored it.
  * @property {Record<string, PoolEntry>} pool Scored items waiting for the next briefing.
- * @property {Array<{ title: string, at: string, topic?: string }>} recent Stories already told, so a new outlet does not retell them.
+ * @property {Array<{ title: string, at: string, topic?: string, original?: string }>} recent Stories already
+ *   told, so a new outlet does not retell them. `title` is the Spanish headline, `original` the outlet's.
  * @property {{ date: string | null, count: number }} alerts Alert messages sent on a local date.
  * @property {Record<string, string>} failures Source id -> ISO time of its first failure in a row.
  */
@@ -129,12 +131,12 @@ export function prune(state, now, days = RETENTION_DAYS) {
  */
 export function recordSent(state, keys, now) {
   const sent = { ...state.sent };
-  for (const key of keys) if (key) sent[key] = now.toISOString();
+  for (const key of keys) if (key) sent[hashKey(key)] = now.toISOString();
   return { ...state, sent };
 }
 
 /**
- * Short stable id for a key. `seen` gets thousands of entries a day, many of them
+ * Short stable id for a key. `seen` and `sent` get thousands of entries, many of them
  * 250-character Google News URLs: hashing keeps the hourly commit small.
  * @param {string} key
  */
@@ -159,12 +161,18 @@ export function recordSeen(state, keys, now) {
  */
 export function skipSet(state) {
   const plain = new Set([...Object.keys(state.sent), ...Object.values(state.pool).flatMap((e) => e.memberKeys)]);
-  return { has: (key) => plain.has(key) || hashKey(key) in state.seen };
+  return {
+    has: (key) => {
+      if (plain.has(key)) return true; // pooled, or sent before keys were hashed
+      const hashed = hashKey(key);
+      return hashed in state.sent || hashed in state.seen;
+    },
+  };
 }
 
 /**
  * @param {State} state
- * @param {Array<string | { title: string, topic?: string }>} stories
+ * @param {Array<string | { title: string, topic?: string, original?: string }>} stories
  * @param {Date} now
  * @returns {State}
  */
@@ -173,7 +181,12 @@ export function recordStories(state, stories, now) {
   const added = stories
     .map((s) => (typeof s === 'string' ? { title: s } : s))
     .filter((s) => s.title)
-    .map((s) => ({ title: s.title, at, ...(s.topic ? { topic: s.topic } : {}) }));
+    .map((s) => ({
+      title: s.title,
+      at,
+      ...(s.topic ? { topic: s.topic } : {}),
+      ...(s.original && s.original !== s.title ? { original: s.original } : {}),
+    }));
   return { ...state, recent: [...state.recent, ...added] };
 }
 

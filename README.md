@@ -47,10 +47,13 @@ ordenado solo por señales objetivas, y lo avisa.
 - **Este repo (público)**: el código, una configuración de ejemplo y los workflows. En un repo público,
   los minutos de GitHub Actions son gratis e ilimitados.
 - **Un repo privado de datos** (por defecto `<tu-usuario>/alfred-data`): tu perfil, tus fuentes y el estado
-  (lo que ya se envió). No tiene workflows: los de aquí lo abren con un token o una deploy key.
+  (lo que ya se envió) y un registro privado de puntuaciones (`log/`, un archivo por día, se borra a los
+  90 días) para afinar umbrales con datos. No tiene workflows: los de aquí lo abren con un token o una
+  deploy key.
 
 Los logs de Actions de un repo público los puede ver cualquiera, así que Alfred solo escribe números en ellos
-(cuántas fuentes, cuántas noticias, qué modelo), nunca titulares ni mensajes.
+(cuántas fuentes, cuántas noticias, qué modelo), nunca titulares, mensajes ni nombres de fuentes: una fuente
+que falla sale como su posición y su tipo (`#7 google_news (HTTP 429)`); el detalle va al registro privado.
 
 ### Workflows
 
@@ -94,7 +97,7 @@ Una suscripción a Gemini (la app) no sirve: la clave de la API se saca aparte e
 1. Crea un repo **privado** vacío llamado `alfred-data`. Si quieres otro nombre, crea en este repo la variable
    `ALFRED_DATA_REPO` (Settings → Secrets and variables → Actions → *Variables*) con `usuario/nombre`.
 2. Copia ahí `config/profile.example.yaml` como `config/profile.yaml` y `config/sources.example.yaml` como
-   `config/sources.yaml`, y ajústalos a tus gustos (ver abajo). La carpeta `state/` la crea Alfred solo.
+   `config/sources.yaml`, y ajústalos a tus gustos (ver abajo). Las carpetas `state/` y `log/` las crea Alfred solo.
 
 ### 5. Dale acceso a tu repo de datos
 

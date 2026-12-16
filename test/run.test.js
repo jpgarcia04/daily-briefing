@@ -24,7 +24,7 @@ const feed = (items) =>
 const fetchImpl = async (url, init) => {
   const u = String(url);
   if (u.startsWith('https://lab.test')) return new Response(feed([['Lab releases Model X', 'https://lab.test/x', 1], ['Lab paper on ethics', 'https://lab.test/paper', 1]]));
-  if (u.startsWith('https://limited.test')) return new Response('slow down', { status: 429 });
+  if (u.startsWith('https://limited.test')) return new Response('slow down', { status: 429, headers: { 'retry-after': '0' } });
   if (u.includes('googleapis.com')) {
     const body = JSON.parse(init.body);
     const lines = body.messages[1].content.split('\n').slice(1).map((l) => JSON.parse(l));
@@ -53,7 +53,7 @@ test('hourly: a delivered alert is recorded and leaves the pool', async () => {
   const result = await runOnce({ ...base, mode: 'hourly', state: warm(), send: async (text) => sent.push(text) });
   assert.equal(sent.length, 1);
   assert.equal(result.error, undefined);
-  assert.ok('https://lab.test/x' in result.state.sent);
+  assert.ok(hashKey('https://lab.test/x') in result.state.sent);
   assert.deepEqual(Object.keys(result.state.pool), ['https://lab.test/paper']);
   assert.deepEqual(result.state.alerts, { date: '2026-12-09', count: 1 });
   assert.deepEqual(result.state.recent.map((r) => r.topic), ['ai']);
@@ -121,4 +121,57 @@ test('trackFailures keeps when a streak started and forgets sources that work ag
   assert.deepEqual(s.failures, { a: t1.toISOString(), b: t2.toISOString() });
   s = trackFailures(s, { checked: ['a'], failed: [] }, t2);
   assert.deepEqual(s.failures, { b: t2.toISOString() });
+});
+
+// ---------- repeats, private log, public summary ----------
+
+import { splitKnown } from '../src/pipeline/known.js';
+import { publicSourceLabel, scrubAccount } from '../src/run.js';
+import { candidate } from './helpers/fixtures.js';
+
+test('splitKnown catches another outlet telling a known story, within its topic', () => {
+  const known = [
+    { titles: ['OpenAI launches GPT-7 with a million-token context', 'OpenAI lanza GPT-7'], topic: 'ai', key: 'pool-1' },
+    { titles: ['El Barça ficha a un central del Ajax'], topic: 'football' },
+  ];
+  const same = candidate({ topic: 'ai', title: 'OpenAI launches GPT-7 with million-token context window' });
+  const told = candidate({ topic: 'football', title: 'El Barça ficha a un central del Ajax hoy' });
+  const other = candidate({ topic: 'ai', title: 'Google releases Gemini 4 for developers' });
+  const wrongTopic = candidate({ topic: 'politics', title: 'El Barça ficha a un central del Ajax' });
+  const { fresh, repeats } = splitKnown([same, told, other, wrongTopic], known);
+  assert.deepEqual(fresh, [other, wrongTopic]);
+  assert.deepEqual(repeats.map((r) => r.known.key ?? null), ['pool-1', null]);
+});
+
+test('hourly: a repeat of a pooled story skips the AI and adds its outlet to the pool', async () => {
+  const pooled = {
+    key: 'https://lab.test/x-old', memberKeys: ['https://lab.test/x-old'], topic: 'ai', title: 'Lab releases Model X', titleEs: 'Lab lanza Model X',
+    sourceId: 's', official: false, url: 'https://lab.test/x-old', publishedAt: NOW.toISOString(), summary: '', sources: 1, objective: 1,
+    aiScore: 8, score: 8, reason: '', summaryEs: '', tags: [], scoredAt: NOW.toISOString(),
+  };
+  const calls = [];
+  const spy = async (url, init) => { if (String(url).includes('googleapis')) calls.push(JSON.parse(init.body)); return fetchImpl(url, init); };
+  const result = await runOnce({ ...base, fetchImpl: spy, mode: 'hourly', state: warm({ pool: { [pooled.key]: pooled } }), send: async () => {} });
+  const scoredTitles = calls.flatMap((b) => b.messages[1].content.split('\n').slice(1).map((l) => JSON.parse(l).titular));
+  assert.deepEqual(scoredTitles, ['Lab paper on ethics']); // Model X never reached the AI
+  assert.deepEqual(result.state.pool[pooled.key].memberKeys, [pooled.key, 'https://lab.test/x']);
+  assert.equal(result.state.pool[pooled.key].sources, 2);
+  assert.ok(hashKey('https://lab.test/x') in result.state.seen);
+});
+
+test('the private log has the scores; the public summary hides source names and account ids', async () => {
+  const reports = [];
+  const result = await runOnce({ ...base, mode: 'hourly', state: warm(), send: async () => {}, report: async (t) => reports.push(t) });
+  const lines = result.log;
+  assert.deepEqual(lines[0], { at: NOW.toISOString(), run: 'hourly', type: 'sources', failed: ['limited (HTTP 429 : slow down)'] });
+  const scores = lines.filter((l) => l.title);
+  assert.deepEqual(scores.map((l) => [l.title, l.ai, l.out]).sort(), [['Lab paper on ethics', 6, 'pool'], ['Lab releases Model X', 10, 'aviso']]);
+  const text = reports.join('\n');
+  assert.match(text, /❌ #2 rss \(HTTP 429\)/);
+  assert.doesNotMatch(text, /limited/);
+
+  const label = publicSourceLabel(sources);
+  assert.equal(label('lab (fetch failed: getaddrinfo ENOTFOUND lab.test)'), '#1 rss (error de red)');
+  assert.equal(label('lab (Team "Secret FC" not found)'), '#1 rss (otro error)');
+  assert.equal(scrubAccount('Limit 8000 in organization `org_01abcXYZ` service tier'), 'Limit 8000 in organization `org_…` service tier');
 });

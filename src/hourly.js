@@ -7,6 +7,8 @@ import { composeAlert } from './pipeline/compose.js';
 import { toPoolEntry, worthPooling } from './pipeline/pool.js';
 import { isQuiet, localParts } from './schedule.js';
 import { skipSet } from './state.js';
+import { splitKnown, keysOf } from './pipeline/known.js';
+import { scoreLog } from './scorelog.js';
 
 /** @typedef {import('./config.js').Profile} Profile */
 /** @typedef {import('./config.js').Source} Source */
@@ -29,6 +31,7 @@ import { skipSet } from './state.js';
  * @property {number} alerted Items sent now.
  * @property {boolean} loud
  * @property {string} skipped Why nothing was sent, if nothing was.
+ * @property {number} repeats Candidates that repeat a known story: not sent to the AI.
  */
 
 /**
@@ -36,11 +39,14 @@ import { skipSet } from './state.js';
  * @property {string[]} messages Alert messages (empty when nothing is worth sending now).
  * @property {boolean} silent Send them without sound.
  * @property {string[]} alertedKeys Keys of what the messages contain.
- * @property {Array<{ title: string, topic: string }>} alertedTitles
+ * @property {Array<{ title: string, topic: string, original: string }>} alertedTitles
  * @property {string[]} seenKeys Everything the AI read this run.
  * @property {Record<string, PoolEntry>} alertedPool The alerted items as pool entries: they go to
  *   the pool instead if the alert could not be sent.
  * @property {Record<string, PoolEntry>} pool New entries for the pool.
+ * @property {Record<string, { memberKeys: string[], sources: number }>} poolMerges Outlets to add
+ *   to stories already in the pool (another outlet telling the same story).
+ * @property {object[]} log Lines for the private score log.
  * @property {HourlyStats} stats
  */
 
@@ -76,6 +82,8 @@ export async function runHourly({ profile, sources, state, env = process.env, fe
     seenKeys: [],
     pool: {},
     alertedPool: {},
+    poolMerges: {},
+    log: [],
     stats: {
       sources: results.length,
       failedSources: failed.map((r) => `${r.source.id} (${r.error})`),
@@ -88,6 +96,7 @@ export async function runHourly({ profile, sources, state, env = process.env, fe
       alerted: 0,
       loud: false,
       skipped: '',
+      repeats: 0,
     },
   };
   if (candidates.length === 0) {
@@ -95,7 +104,26 @@ export async function runHourly({ profile, sources, state, env = process.env, fe
     return result;
   }
 
-  const scored = await scoreCandidates(candidates, profile, profile.llm.briefing, {
+  // Another outlet telling a story Alfred already has: no AI needed.
+  const { fresh, repeats } = splitKnown(candidates, [
+    ...Object.values(state.pool).map((e) => ({ titles: [e.title, e.titleEs], topic: e.topic, key: e.key })),
+    ...state.recent.map((r) => ({ titles: [r.title, r.original ?? ''], topic: r.topic })),
+  ]);
+  result.stats.repeats = repeats.length;
+  result.stats.fresh = fresh.length;
+  for (const { candidate, known } of repeats) {
+    result.seenKeys.push(...keysOf(candidate));
+    if (!known.key) continue;
+    const merge = (result.poolMerges[known.key] ??= { memberKeys: [], sources: 0 });
+    merge.memberKeys.push(...keysOf(candidate));
+    merge.sources += candidate.sources;
+  }
+  if (fresh.length === 0) {
+    result.stats.skipped = 'nada nuevo';
+    return result;
+  }
+
+  const scored = await scoreCandidates(fresh, profile, profile.llm.briefing, {
     env,
     fetchImpl,
     sleepImpl,
@@ -111,7 +139,7 @@ export async function runHourly({ profile, sources, state, env = process.env, fe
     return result;
   }
   // Only what a model actually read: the rest (a provider down, time out) is retried next hour.
-  result.seenKeys = scored.scoredKeys;
+  result.seenKeys.push(...scored.scoredKeys);
 
   const { date: today } = localParts(now, profile.timezone);
   const sentToday = state.alerts.date === today ? state.alerts.count : 0;
@@ -136,7 +164,7 @@ export async function runHourly({ profile, sources, state, env = process.env, fe
   // briefing instead of sending a burst of alerts.
   else if (Object.keys(state.seen).length === 0) result.stats.skipped = 'primera revisión: solo guarda';
   else if (worthNow.length === 0) result.stats.skipped = 'nada para ahora';
-  else if (isQuiet(now, profile.timezone, alerts.quiet_hours)) result.stats.skipped = 'horas de silencio';
+  else if (isQuiet(now, profile.timezone, /** @type {[string, string]} */ (alerts.quiet_hours))) result.stats.skipped = 'horas de silencio';
   else if (sentToday >= alerts.max_per_day) result.stats.skipped = `límite diario (${alerts.max_per_day})`;
   else chosen = worthNow;
 
@@ -150,7 +178,7 @@ export async function runHourly({ profile, sources, state, env = process.env, fe
     const kept = sections.flatMap((s) => s.items);
     result.messages = composeAlert(sections, { now, timeZone: profile.timezone });
     result.alertedKeys = kept.flatMap((i) => i.memberKeys ?? [i.key]);
-    result.alertedTitles = kept.map((i) => ({ title: i.titleEs || i.title, topic: i.topic }));
+    result.alertedTitles = kept.map((i) => ({ title: i.titleEs || i.title, topic: i.topic, original: i.title }));
     for (const i of kept) result.alertedPool[i.key] = toPoolEntry(i, now);
     result.silent = !kept.some((i) => i.score >= alerts.loud_min_score && i.tags.some((t) => alerts.loud_tags.includes(t)));
     result.stats.alerted = kept.length;
@@ -163,5 +191,12 @@ export async function runHourly({ profile, sources, state, env = process.env, fe
     result.pool[item.key] = toPoolEntry(item, now);
   }
   result.stats.pooled = Object.keys(result.pool).length;
+  result.log = scoreLog({
+    run: 'hourly',
+    now,
+    model: scored.model,
+    items: scored.items,
+    outcome: (i) => (alertedKeys.has(i.key) ? 'aviso' : isExcluded(i, excluders) ? 'excluida' : result.pool[i.key] ? 'pool' : 'descartada'),
+  });
   return result;
 }

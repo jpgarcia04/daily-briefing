@@ -20,7 +20,35 @@ import { shouldSendBriefing, localParts } from './schedule.js';
  * @property {number} total Messages composed.
  * @property {Record<string, unknown>} status Counts for the public status file.
  * @property {unknown} [error] Set when sending failed. The state to save already accounts for it.
+ * @property {object[]} log Lines for the private log in the data repo (scores, failing sources).
  */
+
+/**
+ * The public step summary must not tell what Alfred follows (the repo is public): a failing
+ * source shows as its position and type, and its error as a category. The full line goes
+ * to the private log.
+ * @param {Source[]} sources
+ */
+export function publicSourceLabel(sources) {
+  const labels = new Map(sources.map((s, i) => [s.id, `#${i + 1} ${s.type}`]));
+  /** @param {string} line "id (error)" */
+  return (line) => {
+    const [, id = '', error = ''] = line.match(/^(\S+)\s*(?:\((.*)\))?$/s) ?? [];
+    const status = error.match(/\bHTTP \d{3}\b/)?.[0];
+    const kind = status ?? (/fetch failed|ENOTFOUND|ECONN|timeout|aborted|socket/i.test(error) ? 'error de red' : 'otro error');
+    return `${labels.get(id) ?? 'fuente'} (${kind})`;
+  };
+}
+
+/** Provider errors can carry account ids (Groq puts the organisation in its 413/429). @param {string} text */
+export const scrubAccount = (text) => text.replace(/\borg_[A-Za-z0-9]+/g, 'org_…');
+
+/**
+ * @param {Date} now
+ * @param {'hourly' | 'briefing'} run
+ * @param {string[]} failed "id (error)" lines
+ */
+const sourcesLine = (now, run, failed) => (failed.length > 0 ? [{ at: now.toISOString(), run, type: 'sources', failed }] : []);
 
 /**
  * Sends the messages in order and stops at the first failure.
@@ -57,6 +85,7 @@ async function sendAll(messages, send) {
  */
 export async function runOnce({ mode, profile, sources, state, persist, send, report = async () => {}, now = new Date(), env, fetchImpl, sleepImpl }) {
   const { date: today } = localParts(now, profile.timezone);
+  const label = publicSourceLabel(sources);
 
   /** @type {'briefing' | 'hourly'} */
   let task = mode === 'hourly' ? 'hourly' : 'briefing';
@@ -74,19 +103,21 @@ export async function runOnce({ mode, profile, sources, state, persist, send, re
         `## Revisión de cada hora`,
         '',
         `- Fuentes: ${stats.sources} (${stats.failedSources.length} con fallo) · noticias recogidas: ${stats.collected}`,
-        `- Nuevas para la IA: ${stats.fresh} · leídas por la IA: ${result.seenKeys.length} · modelo: ${stats.model ?? 'ninguno'}`,
+        `- Nuevas: ${stats.fresh + stats.repeats} · repetidas de algo ya conocido (sin IA): ${stats.repeats} · modelo: ${stats.model ?? 'ninguno'}`,
         `- Para ahora: ${stats.alerted}${stats.alerted ? (stats.loud ? ' (con sonido)' : ' (en silencio)') : ''} · guardadas para el noticiero: ${stats.pooled}`,
         ...(stats.skipped ? [`- Sin aviso: ${stats.skipped}`] : []),
-        ...stats.llmErrors.map((e) => `- ⚠️ IA: ${e}`),
-        ...stats.failedSources.map((f) => `- ❌ ${f}`),
+        ...stats.llmErrors.map((e) => `- ⚠️ IA: ${scrubAccount(e)}`),
+        ...stats.failedSources.map((f) => `- ❌ ${label(f)}`),
         '',
       ].join('\n'),
     );
 
     const { sent, error } = await sendAll(result.messages, (text) => send(text, { silent: result.silent }));
+    const log = [...sourcesLine(now, 'hourly', stats.failedSources), ...result.log];
     const status = { sources: stats.sources, failedSources: stats.failedSources.length, model: stats.model };
 
     let next = trackFailures(recordSeen(state, result.seenKeys, now), stats.sourceIds, now);
+    next = { ...next, pool: mergeIntoPool(next.pool, result.poolMerges) };
     if (sent > 0) {
       // Something reached the chat: count it all as told. Losing the rest of a split alert
       // is better than repeating its first part every hour.
@@ -99,7 +130,7 @@ export async function runOnce({ mode, profile, sources, state, persist, send, re
       // Nothing was sent (or nothing to send): what would have been alerted waits for the briefing.
       next = { ...next, pool: { ...next.pool, ...result.pool, ...result.alertedPool } };
     }
-    return { task, state: persist ? next : null, sent, total: result.messages.length, status, ...(error ? { error } : {}) };
+    return { task, state: persist ? next : null, sent, total: result.messages.length, status, log, ...(error ? { error } : {}) };
   }
 
   const pool = poolForBriefing(state.pool, profile, now);
@@ -122,17 +153,18 @@ export async function runOnce({ mode, profile, sources, state, persist, send, re
       '',
       `- Fuentes: ${stats.sources} (${stats.failedSources.length} con fallo)`,
       `- Noticias recogidas: ${stats.collected}`,
-      `- Ya puntuadas durante el día: ${stats.pooled} · candidatas nuevas para la IA: ${stats.candidates} · partidos: ${stats.matches}`,
+      `- Ya puntuadas durante el día: ${stats.pooled} · candidatas nuevas para la IA: ${stats.candidates} · repetidas (sin IA): ${stats.repeats} · partidos: ${stats.matches}`,
       `- Modelo: ${stats.model ?? 'ninguno'} · historias repetidas fusionadas: ${stats.merged}`,
       `- Seleccionadas: ${stats.selected} · mensajes: ${stats.messages}`,
       `- Resúmenes largos: ${stats.summaries.written} de ${stats.summaries.items} (${stats.summaries.models.join(', ') || 'ninguno'}) · repetidas quitadas: ${stats.summaries.dropped} · páginas leídas: ${stats.summaries.pagesRead} · bloqueadas por robots.txt: ${stats.summaries.blocked}`,
-      ...stats.llmErrors.map((e) => `- ⚠️ IA: ${e}`),
-      ...stats.failedSources.map((f) => `- ❌ ${f}`),
+      ...stats.llmErrors.map((e) => `- ⚠️ IA: ${scrubAccount(e)}`),
+      ...stats.failedSources.map((f) => `- ❌ ${label(f)}`),
       '',
     ].join('\n'),
   );
 
   const { sent, error } = await sendAll(result.messages, (text) => send(text, { silent: false }));
+  const log = [...sourcesLine(now, 'briefing', stats.failedSources), ...result.log];
   const status = { lastBriefing: now.toISOString(), sources: stats.sources, failedSources: stats.failedSources.length, model: stats.model, selected: stats.selected };
 
   let next = trackFailures(state, stats.sourceIds, now);
@@ -144,5 +176,21 @@ export async function runOnce({ mode, profile, sources, state, persist, send, re
     next = { ...next, pool: {}, lastBriefing: today };
   }
   // With nothing sent, the pool and lastBriefing stay as they were: the next run tries again.
-  return { task, state: persist ? next : null, sent, total: result.messages.length, status, ...(error ? { error } : {}) };
+  return { task, state: persist ? next : null, sent, total: result.messages.length, status, log, ...(error ? { error } : {}) };
+}
+
+/**
+ * Adds the outlets of repeated stories to the pooled ones (a story gone from the pool
+ * meanwhile is skipped).
+ * @param {State['pool']} pool
+ * @param {Record<string, { memberKeys: string[], sources: number }>} merges
+ */
+function mergeIntoPool(pool, merges) {
+  const out = { ...pool };
+  for (const [key, merge] of Object.entries(merges)) {
+    const entry = out[key];
+    if (!entry) continue;
+    out[key] = { ...entry, memberKeys: [...new Set([...entry.memberKeys, ...merge.memberKeys])], sources: entry.sources + merge.sources };
+  }
+  return out;
 }
