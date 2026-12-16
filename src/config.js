@@ -164,7 +164,7 @@ const Provider = z
     api: z.enum(['gemini', 'groq']),
     model: z.string().min(1),
     max_items_per_call: z.number().int().positive().default(250),
-    max_chars_per_call: z.number().int().positive().default(60_000), // article text per summary call
+    max_chars_per_call: z.number().int().positive().default(60_000), // prompt text per call (scoring and summaries)
     gap_seconds: z.number().nonnegative().default(0),
     timeout_seconds: z.number().positive().default(120),
     max_tokens: z.number().int().positive().default(16384),

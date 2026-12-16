@@ -23,8 +23,24 @@ import { isGoogleNews, representativeScore } from './filter.js';
 /**
  * @typedef {object} ScoreContext Extra facts the model should know about.
  * @property {string[]} [matches] Match lines already in the briefing (results, fixtures).
- * @property {string[]} [known] Stories already told or already waiting for the briefing.
+ * @property {Array<string | KnownStory>} [known] Stories already told or already waiting for the
+ *   briefing, oldest first. Each call only gets the newest ones of its own topics (see knownFor).
  */
+
+/**
+ * @typedef {object} KnownStory
+ * @property {string} title
+ * @property {string} [topic] Without a topic the story is shown to every topic.
+ */
+
+/** Share of a call's text budget for the stories already told: the rest is for the news. */
+export const KNOWN_SHARE = 0.3;
+/**
+ * Time for the whole scoring pass. Past it, the batches left stay unscored and unread, and
+ * the next hourly check scores them: better than a job that hits its 15-minute timeout and
+ * saves nothing. A slow fallback (Groq, 30 s between calls) is the usual reason to get here.
+ */
+export const SCORE_BUDGET_MS = 7 * 60_000;
 
 export const TAGS = ['fichaje', 'rumor', 'lesion', 'lanzamiento', 'driver', 'bios', 'problema'];
 
@@ -91,23 +107,31 @@ Responde SOLO con JSON con esta forma exacta, con una entrada por cada noticia r
 }
 
 /**
+ * One candidate as the model sees it: a compact JSON line.
+ * @param {Candidate} c
+ * @param {number} id
+ * @param {Profile} profile
+ */
+export function itemLine(c, id, profile) {
+  return JSON.stringify({
+    id,
+    tema: c.topic,
+    titular: c.title,
+    medio: c.publisher || c.sourceId,
+    // Summary topics get more context so the model has something to summarise.
+    resumen: c.summary ? c.summary.slice(0, detailOf(profile, c.topic) === 'summary' ? 450 : 200) : undefined,
+    fuentes: c.sources > 1 ? c.sources : undefined,
+    oficial: c.official || undefined,
+    puntos_hn: c.extra?.points ?? undefined,
+  });
+}
+
+/**
  * @param {Candidate[]} batch
  * @param {Profile} profile
  */
 export function userPrompt(batch, profile) {
-  const lines = batch.map((c, id) =>
-    JSON.stringify({
-      id,
-      tema: c.topic,
-      titular: c.title,
-      medio: c.publisher || c.sourceId,
-      // Summary topics get more context so the model has something to summarise.
-      resumen: c.summary ? c.summary.slice(0, detailOf(profile, c.topic) === 'summary' ? 450 : 200) : undefined,
-      fuentes: c.sources > 1 ? c.sources : undefined,
-      oficial: c.official || undefined,
-      puntos_hn: c.extra?.points ?? undefined,
-    }),
-  );
+  const lines = batch.map((c, id) => itemLine(c, id, profile));
   return `Noticias (${batch.length}):\n${lines.join('\n')}`;
 }
 
@@ -216,85 +240,160 @@ export function applyReply(batch, byId) {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * @template T
- * @param {T[]} list
- * @param {number} size
+ * The newest known stories of these topics that fit in `maxChars`, oldest first.
+ * @param {Array<string | KnownStory>} known
+ * @param {Set<string>} topics
+ * @param {number} maxChars
+ * @returns {string[]}
  */
-function chunk(list, size) {
+export function knownFor(known, topics, maxChars) {
   const out = [];
-  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
-  return out;
+  let size = 0;
+  for (let i = known.length - 1; i >= 0; i--) {
+    const entry = known[i];
+    const story = typeof entry === 'string' ? { title: entry } : entry;
+    if (!story?.title || (story.topic && !topics.has(story.topic))) continue;
+    size += story.title.length + 3; // "- " and the newline
+    if (size > maxChars) break;
+    out.push(story.title);
+  }
+  return out.reverse();
 }
 
 /**
- * Scores all candidates with one provider (in batches if the provider needs it).
- * Throws if any batch fails or if the model skipped most items.
- *
- * @param {ProviderConfig} provider
+ * Splits candidates into calls that fit the provider: at most max_items_per_call news and
+ * max_chars_per_call characters of prompt, counting the instructions and the share kept
+ * for known stories. Candidates are grouped by topic first, so a call usually covers one
+ * topic: shorter instructions and only that topic's known stories.
  * @param {Candidate[]} candidates
+ * @param {Profile} profile
+ * @param {ProviderConfig} provider
+ * @param {ScoreContext} [context]
+ * @returns {Candidate[][]}
+ */
+export function batchForScoring(candidates, profile, provider, context = {}) {
+  const order = Object.keys(profile.topics);
+  const sorted = [...candidates].sort((a, b) => order.indexOf(a.topic) - order.indexOf(b.topic));
+  const knownBudget = Math.floor(provider.max_chars_per_call * KNOWN_SHARE);
+  const matches = { matches: context.matches };
+  /** @type {Candidate[][]} */
+  const batches = [];
+  /** @type {Candidate[]} */
+  let current = [];
+  let lines = 0;
+  for (const c of sorted) {
+    const line = itemLine(c, current.length, profile).length + 1;
+    if (current.length > 0) {
+      const topics = new Set([...current.map((x) => x.topic), c.topic]);
+      const total = systemPrompt(profile, topics, matches).length + knownBudget + lines + line;
+      if (current.length >= provider.max_items_per_call || total > provider.max_chars_per_call) {
+        batches.push(current);
+        current = [];
+        lines = 0;
+      }
+    }
+    current.push(c);
+    lines += itemLine(c, current.length - 1, profile).length + 1;
+  }
+  if (current.length > 0) batches.push(current);
+  return batches;
+}
+
+/**
+ * Scores one batch. Throws if the call fails or the model skipped most items.
+ * @param {ProviderConfig} provider
+ * @param {Candidate[]} batch
  * @param {Profile} profile
  * @param {ScoreContext} context
  * @param {LlmContext} ctx
  */
-async function scoreWith(provider, candidates, profile, context, ctx) {
-  const batches = chunk(candidates, provider.max_items_per_call);
-  /** @type {Scored[]} */
-  const scored = [];
-  for (const [index, batch] of batches.entries()) {
-    if (index > 0 && provider.gap_seconds > 0) await (ctx.sleepImpl ?? sleep)(provider.gap_seconds * 1000);
-    const { data: reply, finishReason } = await chatJson(
-      provider,
-      [
-        { role: 'system', content: systemPrompt(profile, new Set(batch.map((c) => c.topic)), context) },
-        { role: 'user', content: userPrompt(batch, profile) },
-      ],
-      ctx,
-    );
-    const byId = parseReply(reply, batch.length);
-    if (byId.size < batch.length / 2) {
-      const why = finishReason && finishReason !== 'stop' ? ` (finish_reason: ${finishReason})` : '';
-      throw new Error(`Model answered only ${byId.size} of ${batch.length} items${why}`);
-    }
-    scored.push(...applyReply(batch, byId));
+async function scoreBatch(provider, batch, profile, context, ctx) {
+  const topics = new Set(batch.map((c) => c.topic));
+  const known = knownFor(context.known ?? [], topics, Math.floor(provider.max_chars_per_call * KNOWN_SHARE));
+  const { data: reply, finishReason } = await chatJson(
+    provider,
+    [
+      { role: 'system', content: systemPrompt(profile, topics, { matches: context.matches, known }) },
+      { role: 'user', content: userPrompt(batch, profile) },
+    ],
+    ctx,
+  );
+  const byId = parseReply(reply, batch.length);
+  if (byId.size < batch.length / 2) {
+    const why = finishReason && finishReason !== 'stop' ? ` (finish_reason: ${finishReason})` : '';
+    throw new Error(`Model answered only ${byId.size} of ${batch.length} items${why}`);
   }
-  return scored;
+  return applyReply(batch, byId);
 }
 
 /**
  * @typedef {object} ScoreResult
- * @property {Scored[]} items
- * @property {string | null} model Provider name that worked, or null if none did.
- * @property {string[]} errors One line per provider that failed.
+ * @property {Scored[]} items Scored items, then the unscored ones (aiScore null).
+ * @property {string | null} model Providers that scored something ("a+b"), or null if none did.
+ * @property {string[]} errors One line per provider that failed, and one if time ran out.
  * @property {number} merged How many candidates were folded into another story.
+ * @property {string[]} scoredKeys Keys of the candidates a model read: only these count as seen.
  */
 
+/** @param {Candidate} c @returns {Scored} */
+const unscored = (c) => ({ ...c, aiScore: null, score: 0, titleEs: c.title, reason: '', summaryEs: '', tags: [] });
+
 /**
- * Tries each provider in order. If all fail, returns the candidates unscored
- * (aiScore null) so the briefing still goes out, ranked by objective signals.
+ * Scores batch by batch. When a provider fails a batch, that batch and the rest go to the
+ * next provider (re-batched for its limits); what was already scored is kept. Candidates
+ * no provider could score, or left when the time budget runs out, come back unscored, so
+ * the briefing can still rank them by objective signals and the next check can retry.
  *
  * @param {Candidate[]} candidates
  * @param {Profile} profile
  * @param {string[]} chain Provider names, in order.
- * @param {LlmContext & { context?: ScoreContext }} [ctx]
+ * @param {LlmContext & { context?: ScoreContext, budgetMs?: number, clock?: () => number }} [ctx]
  * @returns {Promise<ScoreResult>}
  */
 export async function scoreCandidates(candidates, profile, chain, ctx = {}) {
-  if (candidates.length === 0) return { items: [], model: null, errors: [], merged: 0 };
-  const { context = {}, ...llmCtx } = ctx;
+  if (candidates.length === 0) return { items: [], model: null, errors: [], merged: 0, scoredKeys: [] };
+  const { context = {}, budgetMs = SCORE_BUDGET_MS, clock = Date.now, ...llmCtx } = ctx;
+  const started = clock();
   const errors = [];
+  /** @type {string[]} */
+  const used = [];
+  /** @type {Scored[]} */
+  const scored = [];
+  /** @type {Candidate[]} */
+  const read = [];
+  let pending = candidates;
+  let outOfTime = false;
+
   for (const name of chain) {
+    if (pending.length === 0 || outOfTime) break;
     const provider = profile.llm.providers[name];
-    try {
-      const items = await scoreWith(provider, candidates, profile, context, llmCtx);
-      return { items, model: name, errors, merged: candidates.length - items.length };
-    } catch (error) {
-      errors.push(`${name} (${provider.model}): ${errorMessage(error)}`);
+    const batches = batchForScoring(pending, profile, provider, context);
+    pending = [];
+    for (const [index, batch] of batches.entries()) {
+      if (clock() - started > budgetMs) {
+        outOfTime = true;
+        pending = batches.slice(index).flat();
+        break;
+      }
+      if (index > 0 && provider.gap_seconds > 0) await (llmCtx.sleepImpl ?? sleep)(provider.gap_seconds * 1000);
+      try {
+        scored.push(...(await scoreBatch(provider, batch, profile, context, llmCtx)));
+        read.push(...batch);
+        if (!used.includes(name)) used.push(name);
+      } catch (error) {
+        errors.push(`${name} (${provider.model}): ${errorMessage(error)}`);
+        pending = batches.slice(index).flat();
+        break;
+      }
     }
   }
+  if (outOfTime) errors.push(`tiempo agotado: ${pending.length} sin puntuar, quedan para la próxima revisión`);
+
   return {
-    items: candidates.map((c) => ({ ...c, aiScore: null, score: 0, titleEs: c.title, reason: '', summaryEs: '', tags: [] })),
-    model: null,
+    items: [...scored, ...pending.map(unscored)],
+    model: used.length > 0 ? used.join('+') : null,
     errors,
-    merged: 0,
+    merged: read.length - scored.length,
+    scoredKeys: read.flatMap((c) => c.memberKeys ?? [c.key]),
   };
 }

@@ -21,6 +21,7 @@ on:
 
 permissions:
   contents: write # only for the monthly public status file (keeps the cron alive)
+  actions: read # the failure notice looks at the previous runs, so it does not ping every hour
 
 concurrency:
   group: alfred-data # never two runs writing the state at once
@@ -66,7 +67,10 @@ jobs:
           FOOTBALL_DATA_TOKEN: ${{ secrets.FOOTBALL_DATA_TOKEN }}
           GITHUB_TOKEN: ${{ github.token }}
 
+      # Also after a failed run: the script saves what was and was not delivered, so a
+      # failed send neither loses the hour's AI work nor repeats what did go out.
       - name: Save the state in the data repo
+        if: ${{ !cancelled() && hashFiles('data/state/sent.json') != '' }}
         working-directory: data
         run: |
           git add -A state
@@ -86,3 +90,14 @@ jobs:
           git commit -qm "chore: refresh Alfred status"
           git pull -q --rebase
           git push -q
+
+      # The private chat hears about it when Alfred itself fails (config, token, Telegram...):
+      # the first failure, then one notice every few failed runs in a row.
+      - name: Tell Telegram that Alfred failed
+        if: failure()
+        run: node scripts/notify-failure.js
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
+          WORKFLOW_FILE: briefing.yml

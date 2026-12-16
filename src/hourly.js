@@ -20,6 +20,7 @@ import { skipSet } from './state.js';
  * Only counts and names: safe to print in public workflow logs.
  * @property {number} sources
  * @property {string[]} failedSources
+ * @property {{ checked: string[], failed: string[] }} sourceIds Source ids, for the failure streaks.
  * @property {number} collected
  * @property {number} fresh New candidates the AI had not read yet.
  * @property {string | null} model
@@ -35,8 +36,10 @@ import { skipSet } from './state.js';
  * @property {string[]} messages Alert messages (empty when nothing is worth sending now).
  * @property {boolean} silent Send them without sound.
  * @property {string[]} alertedKeys Keys of what the messages contain.
- * @property {string[]} alertedTitles
+ * @property {Array<{ title: string, topic: string }>} alertedTitles
  * @property {string[]} seenKeys Everything the AI read this run.
+ * @property {Record<string, PoolEntry>} alertedPool The alerted items as pool entries: they go to
+ *   the pool instead if the alert could not be sent.
  * @property {Record<string, PoolEntry>} pool New entries for the pool.
  * @property {HourlyStats} stats
  */
@@ -72,9 +75,11 @@ export async function runHourly({ profile, sources, state, env = process.env, fe
     alertedTitles: [],
     seenKeys: [],
     pool: {},
+    alertedPool: {},
     stats: {
       sources: results.length,
       failedSources: failed.map((r) => `${r.source.id} (${r.error})`),
+      sourceIds: { checked: results.map((r) => r.source.id), failed: failed.map((r) => r.source.id) },
       collected: items.length,
       fresh: candidates.length,
       model: null,
@@ -95,7 +100,7 @@ export async function runHourly({ profile, sources, state, env = process.env, fe
     fetchImpl,
     sleepImpl,
     context: {
-      known: [...state.recent.map((r) => r.title), ...Object.values(state.pool).map((e) => e.titleEs || e.title)],
+      known: [...state.recent, ...Object.values(state.pool).map((e) => ({ title: e.titleEs || e.title, topic: e.topic }))],
     },
   });
   result.stats.model = scored.model;
@@ -105,7 +110,8 @@ export async function runHourly({ profile, sources, state, env = process.env, fe
     result.stats.skipped = 'sin IA';
     return result;
   }
-  result.seenKeys = candidates.flatMap((c) => c.memberKeys ?? [c.key]);
+  // Only what a model actually read: the rest (a provider down, time out) is retried next hour.
+  result.seenKeys = scored.scoredKeys;
 
   const { date: today } = localParts(now, profile.timezone);
   const sentToday = state.alerts.date === today ? state.alerts.count : 0;
@@ -144,7 +150,8 @@ export async function runHourly({ profile, sources, state, env = process.env, fe
     const kept = sections.flatMap((s) => s.items);
     result.messages = composeAlert(sections, { now, timeZone: profile.timezone });
     result.alertedKeys = kept.flatMap((i) => i.memberKeys ?? [i.key]);
-    result.alertedTitles = kept.map((i) => i.titleEs || i.title);
+    result.alertedTitles = kept.map((i) => ({ title: i.titleEs || i.title, topic: i.topic }));
+    for (const i of kept) result.alertedPool[i.key] = toPoolEntry(i, now);
     result.silent = !kept.some((i) => i.score >= alerts.loud_min_score && i.tags.some((t) => alerts.loud_tags.includes(t)));
     result.stats.alerted = kept.length;
     result.stats.loud = !result.silent;
