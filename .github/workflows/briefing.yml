@@ -61,6 +61,7 @@ jobs:
           --state data/state/sent.json
           --status status/alfred.json
           --log-dir data/log
+          --preferences data/state/preferences.json
           --mode ${{ github.event_name == 'schedule' && 'scheduled' || inputs.mode }}
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}

@@ -23,6 +23,7 @@ import { isGoogleNews, representativeScore } from './filter.js';
 /**
  * @typedef {object} ScoreContext Extra facts the model should know about.
  * @property {string[]} [matches] Match lines already in the briefing (results, fixtures).
+ * @property {string[]} [preferences] What the user asked for in the chat ("más de esto", "menos de esto").
  * @property {Array<string | KnownStory>} [known] Stories already told or already waiting for the
  *   briefing, oldest first. Each call only gets the newest ones of its own topics (see knownFor).
  */
@@ -80,11 +81,15 @@ export function systemPrompt(profile, topics, context = {}) {
     ? `\nEstas historias ya se le han contado a ${who} o ya están guardadas para su noticiero:\n${context.known.map((k) => `- ${k}`).join('\n')}\nSi una noticia cuenta una de ellas sin un hecho nuevo importante, score 1 aunque el medio o el titular sean otros.\n`
     : '';
 
+  const preferences = context.preferences?.length
+    ? `\nPreferencias que ${who} te ha pedido por el chat (pesan en la nota, sobre todo si son recientes; las últimas mandan si se contradicen):\n${context.preferences.map((p) => `- ${p}`).join('\n')}\n`
+    : '';
+
   return `Eres el editor del noticiero personal de ${who}. Valoras noticias según SUS intereses, no según su importancia general.
 
 Intereses por tema:
 ${interests}
-${matches}${known}
+${preferences}${matches}${known}
 Para cada noticia devuelve:
 - id y score: de 1 a 10, cuánto le interesa a ${who} según el interés de su tema. 10 = imprescindible hoy; 7 = merece estar en el noticiero; 4 o menos = no le interesa. Sé exigente: la mayoría deben puntuar bajo.
   Si la noticia no trata del asunto de su tema (por ejemplo, otro deporte en un tema de fútbol, aunque sea del mismo club), score 1.
@@ -270,7 +275,7 @@ export function batchForScoring(candidates, profile, provider, context = {}) {
   const order = Object.keys(profile.topics);
   const sorted = [...candidates].sort((a, b) => order.indexOf(a.topic) - order.indexOf(b.topic));
   const knownBudget = Math.floor(provider.max_chars_per_call * KNOWN_SHARE);
-  const matches = { matches: context.matches };
+  const matches = { matches: context.matches, preferences: context.preferences };
   /** @type {Candidate[][]} */
   const batches = [];
   /** @type {Candidate[]} */
@@ -308,7 +313,7 @@ async function scoreBatch(provider, batch, profile, context, ctx) {
   const { data: reply, finishReason } = await chatJson(
     provider,
     [
-      { role: 'system', content: systemPrompt(profile, topics, { matches: context.matches, known }) },
+      { role: 'system', content: systemPrompt(profile, topics, { matches: context.matches, preferences: context.preferences, known }) },
       { role: 'user', content: userPrompt(batch, profile) },
     ],
     ctx,

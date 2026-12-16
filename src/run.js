@@ -7,6 +7,7 @@ import { runHourly } from './hourly.js';
 import { poolForBriefing } from './pipeline/pool.js';
 import { recordSent, recordSeen, recordStories, skipSet, trackFailures, longFailing } from './state.js';
 import { shouldSendBriefing, localParts } from './schedule.js';
+import { converse, rememberMessages } from './chat.js';
 
 /** @typedef {import('./config.js').Profile} Profile */
 /** @typedef {import('./config.js').Source} Source */
@@ -20,7 +21,9 @@ import { shouldSendBriefing, localParts } from './schedule.js';
  * @property {number} total Messages composed.
  * @property {Record<string, unknown>} status Counts for the public status file.
  * @property {unknown} [error] Set when sending failed. The state to save already accounts for it.
- * @property {object[]} log Lines for the private log in the data repo (scores, failing sources).
+ * @property {object[]} log Lines for the private log in the data repo (scores, failing sources, chat).
+ * @property {import('./chat.js').Preference[]} preferences Learned in the chat (to save if changed).
+ * @property {boolean} preferencesChanged
  */
 
 /**
@@ -54,17 +57,21 @@ const sourcesLine = (now, run, failed) => (failed.length > 0 ? [{ at: now.toISOS
  * Sends the messages in order and stops at the first failure.
  * @param {string[]} messages
  * @param {(text: string) => Promise<unknown>} send
+ * @returns {Promise<{ sent: number, ids: Array<{ id: number, text: string }>, error?: unknown }>}
  */
 async function sendAll(messages, send) {
   let sent = 0;
+  /** @type {Array<{ id: number, text: string }>} */
+  const ids = [];
   try {
     for (const text of messages) {
-      await send(text);
+      const result = /** @type {any} */ (await send(text));
       sent++;
+      if (result?.messageId) ids.push({ id: result.messageId, text });
     }
-    return { sent };
+    return { sent, ids };
   } catch (error) {
-    return { sent, error };
+    return { sent, ids, error };
   }
 }
 
@@ -75,7 +82,11 @@ async function sendAll(messages, send) {
  * @param {Source[]} params.sources
  * @param {State} params.state Already pruned.
  * @param {boolean} params.persist False in preview: nothing is remembered.
- * @param {(text: string, options: { silent: boolean }) => Promise<unknown>} params.send
+ * @param {(text: string, options: { silent: boolean, replyTo?: number }) => Promise<unknown>} params.send
+ *   Resolves to { messageId } when the message really went to Telegram.
+ * @param {import('./chat.js').Preference[]} [params.preferences] Learned in the chat.
+ * @param {(offset: number | null) => Promise<{ messages: import('./telegram.js').IncomingMessage[], nextOffset: number | undefined }>} [params.readUpdates]
+ *   Reads the user's messages (getUpdates). Without it, or in preview, the chat is not read.
  * @param {(text: string) => Promise<void>} [params.report] Step summary (public: counts and names only).
  * @param {Date} [params.now]
  * @param {NodeJS.ProcessEnv} [params.env]
@@ -83,7 +94,32 @@ async function sendAll(messages, send) {
  * @param {(ms: number) => Promise<void>} [params.sleepImpl]
  * @returns {Promise<RunResult>}
  */
-export async function runOnce({ mode, profile, sources, state, persist, send, report = async () => {}, now = new Date(), env, fetchImpl, sleepImpl }) {
+export async function runOnce({ mode, profile, sources, state: initial, persist, send, preferences: savedPreferences = [], readUpdates, report = async () => {}, now = new Date(), env, fetchImpl, sleepImpl }) {
+  let state = initial;
+  let preferences = savedPreferences;
+  /** @type {object[]} */
+  const chatLog = [];
+  // First what the user wrote: a "silencio 2 h" must count for this very hour.
+  if (persist && readUpdates) {
+    const chat = await converse({
+      profile,
+      state,
+      preferences,
+      now,
+      readUpdates,
+      reply: (text, options) => send(text, options),
+      ctx: { env, fetchImpl, sleepImpl },
+    });
+    state = chat.state;
+    preferences = chat.preferences;
+    chatLog.push(...chat.log);
+    if (chat.read > 0 || chat.errors.length > 0) {
+      await report([`## Chat`, '', `- Mensajes tuyos leídos: ${chat.read} · respuestas: ${chat.answered}`, ...chat.errors.map((e) => `- ⚠️ ${scrubAccount(e)}`), ''].join('\n'));
+    }
+  }
+  const preferencesChanged = preferences !== savedPreferences;
+  const preferenceTexts = preferences.map((p) => p.text);
+
   const { date: today } = localParts(now, profile.timezone);
   const label = publicSourceLabel(sources);
 
@@ -96,7 +132,7 @@ export async function runOnce({ mode, profile, sources, state, persist, send, re
   }
 
   if (task === 'hourly') {
-    const result = await runHourly({ profile, sources, state, now, env, fetchImpl, sleepImpl });
+    const result = await runHourly({ profile, sources, state, preferences: preferenceTexts, now, env, fetchImpl, sleepImpl });
     const { stats } = result;
     await report(
       [
@@ -112,8 +148,8 @@ export async function runOnce({ mode, profile, sources, state, persist, send, re
       ].join('\n'),
     );
 
-    const { sent, error } = await sendAll(result.messages, (text) => send(text, { silent: result.silent }));
-    const log = [...sourcesLine(now, 'hourly', stats.failedSources), ...result.log];
+    const { sent, ids, error } = await sendAll(result.messages, (text) => send(text, { silent: result.silent }));
+    const log = [...chatLog, ...sourcesLine(now, 'hourly', stats.failedSources), ...result.log];
     const status = { sources: stats.sources, failedSources: stats.failedSources.length, model: stats.model };
 
     let next = trackFailures(recordSeen(state, result.seenKeys, now), stats.sourceIds, now);
@@ -126,11 +162,12 @@ export async function runOnce({ mode, profile, sources, state, persist, send, re
       const pool = { ...next.pool, ...result.pool };
       for (const key of result.alertedKeys) delete pool[key];
       next = { ...next, pool, alerts: { date: today, count } };
+      next = rememberMessages(next, ids, result.alertedItems, 'alert', now);
     } else {
       // Nothing was sent (or nothing to send): what would have been alerted waits for the briefing.
       next = { ...next, pool: { ...next.pool, ...result.pool, ...result.alertedPool } };
     }
-    return { task, state: persist ? next : null, sent, total: result.messages.length, status, log, ...(error ? { error } : {}) };
+    return { task, state: persist ? next : null, sent, total: result.messages.length, status, log, preferences, preferencesChanged, ...(error ? { error } : {}) };
   }
 
   const pool = poolForBriefing(state.pool, profile, now);
@@ -141,6 +178,7 @@ export async function runOnce({ mode, profile, sources, state, persist, send, re
     pool,
     known: state.recent,
     longFailing: longFailing(state, now),
+    preferences: preferenceTexts,
     alreadySent: skipSet(state),
     env,
     fetchImpl,
@@ -163,8 +201,8 @@ export async function runOnce({ mode, profile, sources, state, persist, send, re
     ].join('\n'),
   );
 
-  const { sent, error } = await sendAll(result.messages, (text) => send(text, { silent: false }));
-  const log = [...sourcesLine(now, 'briefing', stats.failedSources), ...result.log];
+  const { sent, ids, error } = await sendAll(result.messages, (text) => send(text, { silent: false }));
+  const log = [...chatLog, ...sourcesLine(now, 'briefing', stats.failedSources), ...result.log];
   const status = { lastBriefing: now.toISOString(), sources: stats.sources, failedSources: stats.failedSources.length, model: stats.model, selected: stats.selected };
 
   let next = trackFailures(state, stats.sourceIds, now);
@@ -174,9 +212,10 @@ export async function runOnce({ mode, profile, sources, state, persist, send, re
     // what it did not pick is not carried over.
     next = recordStories(recordSeen(recordSent(next, result.sentKeys, now), result.seenKeys, now), result.sentTitles, now);
     next = { ...next, pool: {}, lastBriefing: today };
+    next = rememberMessages(next, ids, result.sentItems, 'briefing', now);
   }
   // With nothing sent, the pool and lastBriefing stay as they were: the next run tries again.
-  return { task, state: persist ? next : null, sent, total: result.messages.length, status, log, ...(error ? { error } : {}) };
+  return { task, state: persist ? next : null, sent, total: result.messages.length, status, log, preferences, preferencesChanged, ...(error ? { error } : {}) };
 }
 
 /**

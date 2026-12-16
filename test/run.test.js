@@ -175,3 +175,26 @@ test('the private log has the scores; the public summary hides source names and 
   assert.equal(label('lab (Team "Secret FC" not found)'), '#1 rss (otro error)');
   assert.equal(scrubAccount('Limit 8000 in organization `org_01abcXYZ` service tier'), 'Limit 8000 in organization `org_…` service tier');
 });
+
+test('chat first: a pause asked this hour holds the alert; sent messages are remembered', async () => {
+  const chatFetch = async (url, init) => {
+    if (String(url).includes('googleapis.com') && JSON.parse(init.body).messages[0].content.includes('Te llegan sus mensajes')) {
+      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ items: [{ id: 0, intent: 'silencio', hours: 2 }] }) } }] }));
+    }
+    return fetchImpl(url, init);
+  };
+  const sent = [];
+  const send = async (text, options) => { sent.push({ text, ...options }); return { messageId: 300 + sent.length }; };
+  const readUpdates = async () => ({ messages: [{ updateId: 5, id: 9, text: 'silencio 2 h', date: NOW, replyTo: null, quote: null, replyText: null }], nextOffset: 6 });
+  const paused = await runOnce({ ...base, fetchImpl: chatFetch, mode: 'hourly', state: warm(), send, readUpdates });
+  assert.equal(sent.length, 1); // only the "de acuerdo" reply
+  assert.equal(sent[0].replyTo, 9);
+  assert.ok(paused.state.muteUntil);
+  assert.equal(paused.state.telegram.offset, 6);
+  assert.ok('https://lab.test/x' in paused.state.pool); // the alert waits for the briefing
+
+  const loud = await runOnce({ ...base, mode: 'hourly', state: warm(), send, readUpdates: async () => ({ messages: [], nextOffset: undefined }) });
+  const id = Object.keys(loud.state.messages)[0];
+  assert.equal(loud.state.messages[id].kind, 'alert');
+  assert.deepEqual(loud.state.messages[id].items.map((i) => i.url), ['https://lab.test/x']);
+});
