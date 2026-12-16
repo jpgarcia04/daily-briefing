@@ -18,6 +18,7 @@ export const isTemporary = (error) => /\bHTTP (429|503)\b/.test(error ?? '');
  * Only counts and names: safe to print in public workflow logs.
  * @property {number} sources
  * @property {string[]} failedSources
+ * @property {{ checked: string[], failed: string[] }} sourceIds Source ids, for the failure streaks.
  * @property {number} collected
  * @property {number} candidates
  * @property {number} pooled Items scored earlier by the hourly checks.
@@ -42,11 +43,13 @@ export const isTemporary = (error) => /\bHTTP (429|503)\b/.test(error ?? '');
  * @param {Date} [params.now]
  * @param {{ has: (key: string) => boolean }} [params.alreadySent] Keys to skip: delivered, read by the hourly checks or pooled.
  * @param {Scored[]} [params.pool] Items the hourly checks already scored, waiting for this briefing.
- * @param {string[]} [params.known] Stories already told (alerts, yesterday's briefing).
+ * @param {Array<string | { title: string, topic?: string }>} [params.known] Stories already told (alerts, yesterday's briefing).
+ * @param {string[]} [params.longFailing] Sources failing for a long time, even with errors that
+ *   usually pass by themselves (429/503): they are named in the message.
  * @param {(ms: number) => Promise<void>} [params.sleepImpl]
- * @returns {Promise<{ messages: string[], stats: BriefingStats, sentKeys: string[], sentTitles: string[], seenKeys: string[] }>}
+ * @returns {Promise<{ messages: string[], stats: BriefingStats, sentKeys: string[], sentTitles: Array<{ title: string, topic: string }>, seenKeys: string[] }>}
  */
-export async function runBriefing({ profile, sources, env = process.env, fetchImpl, now = new Date(), alreadySent, pool = [], known = [], sleepImpl }) {
+export async function runBriefing({ profile, sources, env = process.env, fetchImpl, now = new Date(), alreadySent, pool = [], known = [], longFailing = [], sleepImpl }) {
   const results = await collectAll(sources, { env, fetchImpl });
   const failed = results.filter((r) => r.status === 'fail');
   const items = results.flatMap((r) => r.items);
@@ -75,7 +78,9 @@ export async function runBriefing({ profile, sources, env = process.env, fetchIm
     name: profile.name,
     // A 429/503 (Google News rate limit, a busy server) passes by itself and the next hourly
     // check reads that source again: only a source that is really broken goes in the message.
-    failedSources: failed.filter((r) => !isTemporary(r.error)).map((r) => r.source.id),
+    failedSources: failed
+      .filter((r) => !isTemporary(r.error) || longFailing.includes(r.source.id))
+      .map((r) => r.source.id),
     noAiReason,
   });
 
@@ -87,11 +92,12 @@ export async function runBriefing({ profile, sources, env = process.env, fetchIm
     messages,
     sentKeys: selected,
     // What the AI read now, so the hourly checks after the briefing do not read it again.
-    seenKeys: scored.model ? candidates.flatMap((c) => c.memberKeys ?? [c.key]) : [],
-    sentTitles: sections.flatMap((s) => s.items.map((i) => i.titleEs || i.title)),
+    seenKeys: scored.scoredKeys,
+    sentTitles: sections.flatMap((s) => s.items.map((i) => ({ title: i.titleEs || i.title, topic: i.topic }))),
     stats: {
       sources: results.length,
       failedSources: failed.map((r) => `${r.source.id} (${r.error})`),
+      sourceIds: { checked: results.map((r) => r.source.id), failed: failed.map((r) => r.source.id) },
       collected: items.length,
       candidates: candidates.length,
       pooled: pool.length,

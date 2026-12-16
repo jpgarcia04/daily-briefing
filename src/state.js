@@ -1,5 +1,5 @@
 // @ts-check
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { createHash } from 'node:crypto';
 
@@ -36,8 +36,9 @@ import { createHash } from 'node:crypto';
  * @property {Record<string, string>} sent Item key -> ISO time it was sent (briefing or alert).
  * @property {Record<string, string>} seen Hashed item key (see hashKey) -> ISO time the AI scored it.
  * @property {Record<string, PoolEntry>} pool Scored items waiting for the next briefing.
- * @property {Array<{ title: string, at: string }>} recent Stories already told, so a new outlet does not retell them.
+ * @property {Array<{ title: string, at: string, topic?: string }>} recent Stories already told, so a new outlet does not retell them.
  * @property {{ date: string | null, count: number }} alerts Alert messages sent on a local date.
+ * @property {Record<string, string>} failures Source id -> ISO time of its first failure in a row.
  */
 
 /** Longer than any source window (max 30 days), so pruned items never come back. */
@@ -47,6 +48,8 @@ export const SEEN_DAYS = 4;
 /** The briefing empties the pool every day; this only guards against a briefing that never ran. */
 export const POOL_HOURS = 48;
 export const RECENT_HOURS = 7 * 24; // a week: a story told on Monday is not news again on Thursday
+/** A source failing this long is named in the briefing even if its error usually passes (429/503). */
+export const LONG_FAILING_HOURS = 24;
 
 /** @returns {State} */
 export const emptyState = () => ({
@@ -57,6 +60,7 @@ export const emptyState = () => ({
   pool: {},
   recent: [],
   alerts: { date: null, count: 0 },
+  failures: {},
 });
 
 /** @param {unknown} value */
@@ -88,6 +92,7 @@ export async function loadState(path) {
     pool: isRecord(data.pool) ? data.pool : {},
     recent: Array.isArray(data.recent) ? data.recent : [],
     alerts: isRecord(data.alerts) ? { date: data.alerts.date ?? null, count: Number(data.alerts.count) || 0 } : { date: null, count: 0 },
+    failures: isRecord(data.failures) ? data.failures : {},
   };
 }
 
@@ -159,12 +164,44 @@ export function skipSet(state) {
 
 /**
  * @param {State} state
- * @param {string[]} titles
+ * @param {Array<string | { title: string, topic?: string }>} stories
  * @param {Date} now
  * @returns {State}
  */
-export function recordStories(state, titles, now) {
-  return { ...state, recent: [...state.recent, ...titles.filter(Boolean).map((title) => ({ title, at: now.toISOString() }))] };
+export function recordStories(state, stories, now) {
+  const at = now.toISOString();
+  const added = stories
+    .map((s) => (typeof s === 'string' ? { title: s } : s))
+    .filter((s) => s.title)
+    .map((s) => ({ title: s.title, at, ...(s.topic ? { topic: s.topic } : {}) }));
+  return { ...state, recent: [...state.recent, ...added] };
+}
+
+/**
+ * Keeps, for each source that failed this run, when its failures in a row started.
+ * A source that worked is forgotten; one that was not checked keeps its entry.
+ * @param {State} state
+ * @param {{ checked: string[], failed: string[] }} run
+ * @param {Date} now
+ * @returns {State}
+ */
+export function trackFailures(state, { checked, failed }, now) {
+  const failures = { ...state.failures };
+  for (const id of checked) if (!failed.includes(id)) delete failures[id];
+  for (const id of failed) failures[id] ??= now.toISOString();
+  return { ...state, failures };
+}
+
+/**
+ * Sources failing in a row for at least LONG_FAILING_HOURS.
+ * @param {State} state
+ * @param {Date} now
+ */
+export function longFailing(state, now) {
+  const cutoff = now.getTime() - LONG_FAILING_HOURS * 3_600_000;
+  return Object.entries(state.failures)
+    .filter(([, since]) => new Date(since).getTime() <= cutoff)
+    .map(([id]) => id);
 }
 
 /** @param {Record<string, any>} map */
@@ -184,7 +221,10 @@ export async function saveState(path, state) {
     seen: sorted(state.seen),
     recent: state.recent,
     pool: sorted(state.pool),
+    failures: sorted(state.failures),
   };
   await mkdir(dirname(path), { recursive: true }); // a new data repo has no state/ yet
-  await writeFile(path, `${JSON.stringify(out, null, 2)}\n`);
+  // Write and rename: a run that dies halfway never leaves a broken state behind.
+  await writeFile(`${path}.tmp`, `${JSON.stringify(out, null, 2)}\n`);
+  await rename(`${path}.tmp`, path);
 }

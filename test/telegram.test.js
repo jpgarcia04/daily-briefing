@@ -64,3 +64,28 @@ test('silent messages ask Telegram not to notify', async () => {
   await sendMessage({ token: 't', chatId: 'c', text: 'hola', fetchImpl });
   assert.equal(body.disable_notification, undefined);
 });
+
+test('sendMessage retries a network error and a 429, but not a bad request', async () => {
+  const ok = () => new Response(JSON.stringify({ ok: true, result: { message_id: 7 } }));
+  const sleeps = [];
+  const sleepImpl = async (ms) => { sleeps.push(ms); };
+
+  let n = 0;
+  const flaky = async () => {
+    n++;
+    if (n === 1) throw new TypeError('fetch failed');
+    if (n === 2) return new Response(JSON.stringify({ ok: false, description: 'Too Many Requests', parameters: { retry_after: 3 } }), { status: 429 });
+    return ok();
+  };
+  assert.deepEqual(await sendMessage({ token: 't', chatId: 'c', text: 'hola', fetchImpl: flaky, sleepImpl }), { messageId: 7 });
+  assert.equal(n, 3);
+  assert.deepEqual(sleeps, [5000, 3000]);
+
+  let bad = 0;
+  const badRequest = async () => { bad++; return new Response(JSON.stringify({ ok: false, description: "Bad Request: can't parse entities" }), { status: 400 }); };
+  await assert.rejects(sendMessage({ token: 't', chatId: 'c', text: 'hola', fetchImpl: badRequest, sleepImpl }), /\(400\)/);
+  assert.equal(bad, 1);
+
+  const down = async () => { throw new TypeError('fetch failed'); };
+  await assert.rejects(sendMessage({ token: 't', chatId: 'c', text: 'hola', fetchImpl: down, sleepImpl }), /after 3 attempts: fetch failed/);
+});

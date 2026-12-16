@@ -15,12 +15,9 @@
 import { mkdir, writeFile, appendFile, readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { loadProfile, loadSources, checkTopics } from '../src/config.js';
-import { runBriefing } from '../src/briefing.js';
-import { runHourly } from '../src/hourly.js';
-import { poolForBriefing } from '../src/pipeline/pool.js';
+import { runOnce } from '../src/run.js';
 import { readTelegramConfig, sendMessage } from '../src/telegram.js';
-import { loadState, saveState, prune, recordSent, recordSeen, recordStories, emptyState, skipSet } from '../src/state.js';
-import { shouldSendBriefing, localParts } from '../src/schedule.js';
+import { loadState, saveState, prune, emptyState } from '../src/state.js';
 
 const STATUS_REFRESH_DAYS = 20;
 
@@ -63,7 +60,7 @@ async function refreshStatus(path, status, now) {
 }
 
 try {
-  const mode = values.mode;
+  const mode = /** @type {'preview' | 'daily' | 'hourly' | 'scheduled'} */ (values.mode);
   if (!['preview', 'daily', 'hourly', 'scheduled'].includes(mode)) throw new Error(`Unknown --mode ${mode}`);
   if (mode !== 'preview' && !values.state) throw new Error(`--mode ${mode} needs --state`);
 
@@ -71,113 +68,53 @@ try {
   const profile = await loadProfile(values.profile);
   const sources = await loadSources(values.sources);
   checkTopics(profile, sources);
-  let state = values.state ? prune(await loadState(values.state), now) : emptyState();
-  const save = mode !== 'preview' && values.state;
-  const { date: today } = localParts(now, profile.timezone);
-
-  let task = mode === 'hourly' ? 'hourly' : 'briefing';
-  if (mode === 'scheduled') {
-    const decision = shouldSendBriefing({
-      now,
-      timeZone: profile.timezone,
-      briefingTime: profile.briefing_time,
-      lastBriefing: state.lastBriefing,
-    });
-    task = decision.send ? 'briefing' : 'hourly';
-    await summary(`Programado: ${decision.send ? 'toca el noticiero' : 'revisión de cada hora'} (${decision.reason})`);
-  }
-
-  const telegram = values['dry-run'] ? null : readTelegramConfig(); // fail fast, before spending AI quota
+  const state = values.state ? prune(await loadState(values.state), now) : emptyState();
+  const dryRun = values['dry-run'];
+  const telegram = dryRun ? null : readTelegramConfig(); // fail fast, before spending AI quota
 
   /** @type {string[]} */
-  let messages;
-  let silent = false;
-  /** @type {Record<string, unknown>} */
-  let status;
+  const drafts = [];
+  const result = await runOnce({
+    mode,
+    profile,
+    sources,
+    state,
+    now,
+    persist: Boolean(mode !== 'preview' && values.state && !dryRun),
+    report: summary,
+    send: async (text, { silent }) => {
+      if (!telegram) return drafts.push(text);
+      return sendMessage({ ...telegram, text, parseMode: 'HTML', silent });
+    },
+  });
 
-  if (task === 'hourly') {
-    const result = await runHourly({ profile, sources, state, now });
-    const { stats } = result;
-    messages = result.messages;
-    silent = result.silent;
-    status = { sources: stats.sources, failedSources: stats.failedSources.length, model: stats.model };
-    await summary(
-      [
-        `## Revisión de cada hora`,
-        '',
-        `- Fuentes: ${stats.sources} (${stats.failedSources.length} con fallo) · noticias recogidas: ${stats.collected}`,
-        `- Nuevas para la IA: ${stats.fresh} · modelo: ${stats.model ?? 'ninguno'}`,
-        `- Para ahora: ${stats.alerted}${stats.alerted ? (stats.loud ? ' (con sonido)' : ' (en silencio)') : ''} · guardadas para el noticiero: ${stats.pooled}`,
-        ...(stats.skipped ? [`- Sin aviso: ${stats.skipped}`] : []),
-        ...stats.llmErrors.map((e) => `- ⚠️ IA: ${e}`),
-        ...stats.failedSources.map((f) => `- ❌ ${f}`),
-        '',
-      ].join('\n'),
-    );
-    state = recordSeen(state, result.seenKeys, now);
-    state = { ...state, pool: { ...state.pool, ...result.pool } };
-    if (messages.length > 0) {
-      state = recordStories(recordSent(state, result.alertedKeys, now), result.alertedTitles, now);
-      const count = (state.alerts.date === today ? state.alerts.count : 0) + messages.length;
-      state = { ...state, alerts: { date: today, count } };
-      for (const key of result.alertedKeys) delete state.pool[key];
-    }
-  } else {
-    const pool = poolForBriefing(state.pool, profile, now);
-    const result = await runBriefing({
-      profile,
-      sources,
-      now,
-      pool,
-      known: state.recent.map((r) => r.title),
-      alreadySent: skipSet(state),
-    });
-    const { stats } = result;
-    messages = result.messages;
-    status = { lastBriefing: now.toISOString(), sources: stats.sources, failedSources: stats.failedSources.length, model: stats.model, selected: stats.selected };
-    await summary(
-      [
-        `## Noticiero (${mode})`,
-        '',
-        `- Fuentes: ${stats.sources} (${stats.failedSources.length} con fallo)`,
-        `- Noticias recogidas: ${stats.collected}`,
-        `- Ya puntuadas durante el día: ${stats.pooled} · candidatas nuevas para la IA: ${stats.candidates} · partidos: ${stats.matches}`,
-        `- Modelo: ${stats.model ?? 'ninguno'} · historias repetidas fusionadas: ${stats.merged}`,
-        `- Seleccionadas: ${stats.selected} · mensajes: ${stats.messages}`,
-        `- Resúmenes largos: ${stats.summaries.written} de ${stats.summaries.items} (${stats.summaries.models.join(', ') || 'ninguno'}) · repetidas quitadas: ${stats.summaries.dropped} · páginas leídas: ${stats.summaries.pagesRead} · bloqueadas por robots.txt: ${stats.summaries.blocked}`,
-        ...stats.llmErrors.map((e) => `- ⚠️ IA: ${e}`),
-        ...stats.failedSources.map((f) => `- ❌ ${f}`),
-        '',
-      ].join('\n'),
-    );
-    // The briefing considers the whole pool: what it did not pick is not carried over.
-    state = recordStories(recordSeen(recordSent(state, result.sentKeys, now), result.seenKeys, now), result.sentTitles, now);
-    state = { ...state, pool: {}, lastBriefing: today };
-  }
-
-  if (!telegram) {
+  if (dryRun) {
     await mkdir('out', { recursive: true });
-    await writeFile('out/briefing.html', messages.join('\n\n<hr>\n\n'));
+    await writeFile('out/briefing.html', drafts.join('\n\n<hr>\n\n'));
     console.log('Dry run: messages written to out/briefing.html');
-    process.exit(0);
+  } else {
+    console.log(`Sent ${result.sent} of ${result.total} message(s).`);
   }
 
-  for (const text of messages) {
-    await sendMessage({ ...telegram, text, parseMode: 'HTML', silent });
-  }
-  console.log(`Sent ${messages.length} message(s).`);
-
-  // Only remember what was actually delivered: if sending failed we never get here.
-  if (save) {
-    await saveState(values.state, state);
-    console.log(`State saved: ${Object.keys(state.sent).length} sent, ${Object.keys(state.seen).length} read, ${Object.keys(state.pool).length} pooled.`);
+  // Saved even when sending failed: the state already says what was and was not delivered,
+  // so a failed send neither loses the hour's AI work nor repeats what did go out.
+  if (result.state && values.state) {
+    await saveState(values.state, result.state);
+    const st = result.state;
+    console.log(`State saved: ${Object.keys(st.sent).length} sent, ${Object.keys(st.seen).length} read, ${Object.keys(st.pool).length} pooled, ${Object.keys(st.failures).length} sources failing.`);
   }
 
-  if (values.status) {
-    const written = await refreshStatus(values.status, status, now);
+  if (result.error) throw result.error;
+
+  if (values.status && !dryRun) {
+    const written = await refreshStatus(values.status, result.status, now);
     if (written) console.log('Status file refreshed.');
   }
 } catch (error) {
-  console.error(error instanceof Error ? error.message : error);
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(message);
+  // For the failure notice (scripts/notify-failure.js), which sends it to the private chat.
+  await mkdir('out', { recursive: true });
+  await writeFile('out/error.txt', `${message}\n`).catch(() => {});
   process.exitCode = 1;
 }
