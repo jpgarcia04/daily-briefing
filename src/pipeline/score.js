@@ -35,12 +35,7 @@ import { isGoogleNews, representativeScore } from './filter.js';
 
 /** Share of a call's text budget for the stories already told: the rest is for the news. */
 export const KNOWN_SHARE = 0.3;
-/**
- * Time for the whole scoring pass. Past it, the batches left stay unscored and unread, and
- * the next hourly check scores them: better than a job that hits its 15-minute timeout and
- * saves nothing. A slow fallback (Groq, 30 s between calls) is the usual reason to get here.
- */
-export const SCORE_BUDGET_MS = 7 * 60_000;
+
 
 export const TAGS = ['fichaje', 'rumor', 'lesion', 'lanzamiento', 'driver', 'bios', 'problema'];
 
@@ -330,7 +325,7 @@ async function scoreBatch(provider, batch, profile, context, ctx) {
  * @typedef {object} ScoreResult
  * @property {Scored[]} items Scored items, then the unscored ones (aiScore null).
  * @property {string | null} model Providers that scored something ("a+b"), or null if none did.
- * @property {string[]} errors One line per provider that failed, and one if time ran out.
+ * @property {string[]} errors One line per provider that failed.
  * @property {number} merged How many candidates were folded into another story.
  * @property {string[]} scoredKeys Keys of the candidates a model read: only these count as seen.
  */
@@ -340,20 +335,20 @@ const unscored = (c) => ({ ...c, aiScore: null, score: 0, titleEs: c.title, reas
 
 /**
  * Scores batch by batch. When a provider fails a batch, that batch and the rest go to the
- * next provider (re-batched for its limits); what was already scored is kept. Candidates
- * no provider could score, or left when the time budget runs out, come back unscored, so
- * the briefing can still rank them by objective signals and the next check can retry.
+ * next provider (re-batched for its limits); what was already scored is kept. There is no
+ * time limit: a slow fallback (Groq, 30 s between calls) takes its time but scores it all.
+ * Candidates no provider could score come back unscored, so the briefing can still rank
+ * them by objective signals and the next check can retry them.
  *
  * @param {Candidate[]} candidates
  * @param {Profile} profile
  * @param {string[]} chain Provider names, in order.
- * @param {LlmContext & { context?: ScoreContext, budgetMs?: number, clock?: () => number }} [ctx]
+ * @param {LlmContext & { context?: ScoreContext }} [ctx]
  * @returns {Promise<ScoreResult>}
  */
 export async function scoreCandidates(candidates, profile, chain, ctx = {}) {
   if (candidates.length === 0) return { items: [], model: null, errors: [], merged: 0, scoredKeys: [] };
-  const { context = {}, budgetMs = SCORE_BUDGET_MS, clock = Date.now, ...llmCtx } = ctx;
-  const started = clock();
+  const { context = {}, ...llmCtx } = ctx;
   const errors = [];
   /** @type {string[]} */
   const used = [];
@@ -362,19 +357,13 @@ export async function scoreCandidates(candidates, profile, chain, ctx = {}) {
   /** @type {Candidate[]} */
   const read = [];
   let pending = candidates;
-  let outOfTime = false;
 
   for (const name of chain) {
-    if (pending.length === 0 || outOfTime) break;
+    if (pending.length === 0) break;
     const provider = profile.llm.providers[name];
     const batches = batchForScoring(pending, profile, provider, context);
     pending = [];
     for (const [index, batch] of batches.entries()) {
-      if (clock() - started > budgetMs) {
-        outOfTime = true;
-        pending = batches.slice(index).flat();
-        break;
-      }
       if (index > 0 && provider.gap_seconds > 0) await (llmCtx.sleepImpl ?? sleep)(provider.gap_seconds * 1000);
       try {
         scored.push(...(await scoreBatch(provider, batch, profile, context, llmCtx)));
@@ -387,7 +376,6 @@ export async function scoreCandidates(candidates, profile, chain, ctx = {}) {
       }
     }
   }
-  if (outOfTime) errors.push(`tiempo agotado: ${pending.length} sin puntuar, quedan para la próxima revisión`);
 
   return {
     items: [...scored, ...pending.map(unscored)],

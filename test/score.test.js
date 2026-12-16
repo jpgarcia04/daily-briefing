@@ -235,15 +235,3 @@ test('a provider failing midway keeps the batches it scored; the next one does t
   assert.equal(result.items.filter((i) => i.aiScore != null).length, 4);
   assert.equal(result.scoredKeys.length, 4);
 });
-
-test('past the time budget the rest stays unscored and unread, for the next check', async () => {
-  const items = [candidate(), candidate(), candidate()];
-  let t = 0;
-  const { impl, calls } = fakeLlm((body) => { t += 60_000; return answerAll(7)(body); });
-  const result = await scoreCandidates(items, profile, ['backup'], { env, fetchImpl: impl, sleepImpl: async () => {}, clock: () => t, budgetMs: 30_000 });
-  assert.equal(calls.length, 1); // backup takes 2 per call; the second call would start too late
-  assert.equal(result.model, 'backup');
-  assert.equal(result.scoredKeys.length, 2);
-  assert.equal(result.items.filter((i) => i.aiScore == null).length, 1);
-  assert.match(result.errors.at(-1), /tiempo agotado: 1 sin puntuar/);
-});

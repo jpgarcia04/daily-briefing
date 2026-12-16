@@ -30,7 +30,9 @@ concurrency:
 jobs:
   briefing:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Usually 2-7 minutes. When Gemini is down, Groq scores everything 8 items at a time with
+    # 30 s between calls: that can take 20-30 minutes, and it is allowed to.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
 
