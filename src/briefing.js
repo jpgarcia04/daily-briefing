@@ -5,6 +5,8 @@ import { scoreCandidates } from './pipeline/score.js';
 import { selectSections } from './pipeline/select.js';
 import { writeSummaries } from './pipeline/write.js';
 import { composeBriefing } from './pipeline/compose.js';
+import { splitKnown, keysOf } from './pipeline/known.js';
+import { scoreLog } from './scorelog.js';
 
 /** @typedef {import('./config.js').Profile} Profile */
 
@@ -30,6 +32,7 @@ export const isTemporary = (error) => /\bHTTP (429|503)\b/.test(error ?? '');
  * @property {{ items: number, written: number, dropped: number, pagesRead: number, blocked: number, models: string[] }} summaries
  *   Second pass: summaries rewritten from the full text of the chosen items.
  * @property {number} messages
+ * @property {number} repeats Candidates that repeat a known story: not sent to the AI.
  */
 
 /**
@@ -43,11 +46,11 @@ export const isTemporary = (error) => /\bHTTP (429|503)\b/.test(error ?? '');
  * @param {Date} [params.now]
  * @param {{ has: (key: string) => boolean }} [params.alreadySent] Keys to skip: delivered, read by the hourly checks or pooled.
  * @param {Scored[]} [params.pool] Items the hourly checks already scored, waiting for this briefing.
- * @param {Array<string | { title: string, topic?: string }>} [params.known] Stories already told (alerts, yesterday's briefing).
+ * @param {Array<string | { title: string, topic?: string, original?: string }>} [params.known] Stories already told (alerts, yesterday's briefing).
  * @param {string[]} [params.longFailing] Sources failing for a long time, even with errors that
  *   usually pass by themselves (429/503): they are named in the message.
  * @param {(ms: number) => Promise<void>} [params.sleepImpl]
- * @returns {Promise<{ messages: string[], stats: BriefingStats, sentKeys: string[], sentTitles: Array<{ title: string, topic: string }>, seenKeys: string[] }>}
+ * @returns {Promise<{ messages: string[], stats: BriefingStats, sentKeys: string[], sentTitles: Array<{ title: string, topic: string, original: string }>, seenKeys: string[], log: object[] }>}
  */
 export async function runBriefing({ profile, sources, env = process.env, fetchImpl, now = new Date(), alreadySent, pool = [], known = [], longFailing = [], sleepImpl }) {
   const results = await collectAll(sources, { env, fetchImpl });
@@ -55,7 +58,20 @@ export async function runBriefing({ profile, sources, env = process.env, fetchIm
   const items = results.flatMap((r) => r.items);
 
   const { candidates, matches } = prefilter(items, profile, { now: now.getTime(), alreadySent });
-  const scored = await scoreCandidates(candidates, profile, profile.llm.briefing, {
+  // Another outlet telling a story already told or already in the pool: no AI needed. A
+  // pooled story gets the outlet (and its key, so it is not read again once sent).
+  const byKey = new Map(pool.map((p) => [p.key, p]));
+  const { fresh, repeats } = splitKnown(candidates, [
+    ...pool.map((p) => ({ titles: [p.title, p.titleEs], topic: p.topic, key: p.key })),
+    ...known.map((k) => (typeof k === 'string' ? { titles: [k] } : { titles: [k.title, k.original ?? ''], topic: k.topic })),
+  ]);
+  for (const { candidate, known: ref } of repeats) {
+    const story = ref.key ? byKey.get(ref.key) : undefined;
+    if (!story) continue;
+    story.memberKeys = [...new Set([...keysOf(story), ...keysOf(candidate)])];
+    story.sources += candidate.sources;
+  }
+  const scored = await scoreCandidates(fresh, profile, profile.llm.briefing, {
     env,
     fetchImpl,
     sleepImpl,
@@ -84,6 +100,7 @@ export async function runBriefing({ profile, sources, env = process.env, fetchIm
     noAiReason,
   });
 
+  const sentItems = new Set(sections.flatMap((s) => s.items));
   const selected = sections.flatMap((s) => [
     ...s.matches.filter((m) => m.extra?.kind !== 'next').map((m) => m.key || m.url),
     ...s.items.flatMap((i) => i.memberKeys ?? [i.key]),
@@ -92,14 +109,22 @@ export async function runBriefing({ profile, sources, env = process.env, fetchIm
     messages,
     sentKeys: selected,
     // What the AI read now, so the hourly checks after the briefing do not read it again.
-    seenKeys: scored.scoredKeys,
-    sentTitles: sections.flatMap((s) => s.items.map((i) => ({ title: i.titleEs || i.title, topic: i.topic }))),
+    seenKeys: [...scored.scoredKeys, ...repeats.flatMap(({ candidate }) => keysOf(candidate))],
+    sentTitles: sections.flatMap((s) => s.items.map((i) => ({ title: i.titleEs || i.title, topic: i.topic, original: i.title }))),
+    log: scoreLog({
+      run: 'briefing',
+      now,
+      model: scored.model,
+      items: [...pool, ...scored.items],
+      outcome: (i) => (sentItems.has(i) ? 'noticiero' : 'descartada'),
+    }),
     stats: {
       sources: results.length,
       failedSources: failed.map((r) => `${r.source.id} (${r.error})`),
       sourceIds: { checked: results.map((r) => r.source.id), failed: failed.map((r) => r.source.id) },
       collected: items.length,
-      candidates: candidates.length,
+      candidates: fresh.length,
+      repeats: repeats.length,
       pooled: pool.length,
       merged: scored.merged,
       matches: matches.length,

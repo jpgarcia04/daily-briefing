@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadState, saveState, prune, recordSent, emptyState, RETENTION_DAYS } from '../src/state.js';
+import { loadState, saveState, prune, recordSent, emptyState, hashKey, skipSet, RETENTION_DAYS } from '../src/state.js';
 import { shouldSendBriefing, localParts } from '../src/schedule.js';
 import { prefilter } from '../src/pipeline/filter.js';
 import { profile, item } from './helpers/fixtures.js';
@@ -23,7 +23,11 @@ test('state round-trips with sorted keys', async () => {
   const state = { ...recordSent(emptyState(), ['b', 'a', ''], now), lastBriefing: '2026-12-09' };
   await saveState(path, state);
   const text = await readFile(path, 'utf8');
-  assert.ok(text.indexOf('"a"') < text.indexOf('"b"'));
+  const [first, second] = [hashKey('a'), hashKey('b')].sort();
+  assert.ok(text.indexOf(`"${first}"`) < text.indexOf(`"${second}"`));
+  assert.doesNotMatch(text, /"a"|"b"/); // keys are hashed
+  assert.ok(skipSet(state).has('a'));
+  assert.ok(skipSet({ ...emptyState(), sent: { 'https://old.test/plain': now.toISOString() } }).has('https://old.test/plain')); // old files
   assert.deepEqual(await loadState(path), state);
   assert.equal(Object.keys(state.sent).length, 2); // empty key ignored
 });

@@ -11,15 +11,19 @@
 //                    hourly    hourly check now: send what is worth seeing, pool the rest
 //                    scheduled the briefing if it is due (time and not sent today), else the hourly check
 //   --status path    public status file refreshed every few weeks (keeps the cron alive)
+//   --log-dir path   private log folder (data repo): one JSON-lines file per day with the scores
 //   --dry-run        write the messages to out/briefing.html instead of sending (local only)
-import { mkdir, writeFile, appendFile, readFile } from 'node:fs/promises';
+import { mkdir, writeFile, appendFile, readFile, readdir, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadProfile, loadSources, checkTopics } from '../src/config.js';
 import { runOnce } from '../src/run.js';
 import { readTelegramConfig, sendMessage } from '../src/telegram.js';
 import { loadState, saveState, prune, emptyState } from '../src/state.js';
+import { localParts } from '../src/schedule.js';
 
 const STATUS_REFRESH_DAYS = 20;
+const LOG_KEEP_DAYS = 90;
 
 const { values } = parseArgs({
   options: {
@@ -29,6 +33,7 @@ const { values } = parseArgs({
     state: { type: 'string' },
     mode: { type: 'string', default: 'preview' },
     status: { type: 'string' },
+    'log-dir': { type: 'string' },
   },
 });
 
@@ -58,6 +63,26 @@ async function refreshStatus(path, status, now) {
   await writeFile(path, `${JSON.stringify({ updated: now.toISOString(), ...status }, null, 2)}\n`);
   return true;
 }
+
+/**
+ * Appends the run's lines to the day's file and deletes files past LOG_KEEP_DAYS.
+ * @param {string} dir
+ * @param {object[]} lines
+ * @param {string} date Local YYYY-MM-DD
+ * @param {Date} now
+ */
+async function writeLog(dir, lines, date, now) {
+  await mkdir(dir, { recursive: true });
+  if (lines.length > 0) await appendFile(join(dir, `${date}.jsonl`), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+  const cutoff = new Date(now.getTime() - LOG_KEEP_DAYS * 86_400_000).toISOString().slice(0, 10);
+  for (const file of await readdir(dir)) {
+    const day = file.match(/^(\d{4}-\d{2}-\d{2})\.jsonl$/)?.[1];
+    if (day && day < cutoff) await rm(join(dir, file));
+  }
+}
+
+/** @param {Date} now @param {string} timeZone */
+const today = (now, timeZone) => localParts(now, timeZone).date;
 
 try {
   const mode = /** @type {'preview' | 'daily' | 'hourly' | 'scheduled'} */ (values.mode);
@@ -103,6 +128,8 @@ try {
     const st = result.state;
     console.log(`State saved: ${Object.keys(st.sent).length} sent, ${Object.keys(st.seen).length} read, ${Object.keys(st.pool).length} pooled, ${Object.keys(st.failures).length} sources failing.`);
   }
+
+  if (values['log-dir'] && result.state) await writeLog(values['log-dir'], result.log, today(now, profile.timezone), now);
 
   if (result.error) throw result.error;
 

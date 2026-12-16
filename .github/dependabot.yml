@@ -1,0 +1,15 @@
+# Weekly PRs when an action or a dependency has a new version. Actions are pinned by
+# commit SHA (a tag can be moved to other code); Dependabot keeps those SHAs up to date.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      dev-tools:
+        dependency-type: development
