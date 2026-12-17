@@ -118,6 +118,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * @param {Profile} profile
  * @param {Map<number, Written>} written
  * @param {LlmContext} ctx
+ * @param {string[]} [style] Writing adjustments asked in the chat.
  */
 async function writeWith(provider, pieces, profile, written, ctx, style = []) {
   for (const [index, batch] of batchByChars(pieces, provider).entries()) {
