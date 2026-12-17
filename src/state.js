@@ -41,6 +41,17 @@ import { createHash } from 'node:crypto';
  *   told, so a new outlet does not retell them. `title` is the Spanish headline, `original` the outlet's.
  * @property {{ date: string | null, count: number }} alerts Alert messages sent on a local date.
  * @property {Record<string, string>} failures Source id -> ISO time of its first failure in a row.
+ * @property {Record<string, SentMessage>} messages Telegram message id -> what it told, so a reply
+ *   to it can be about one of its stories. Kept MESSAGES_DAYS.
+ * @property {{ offset: number | null }} telegram First update id not read yet (getUpdates).
+ * @property {string | null} muteUntil ISO time until which no alert is sent (the briefing still is).
+ */
+
+/**
+ * @typedef {object} SentMessage
+ * @property {string} at ISO time
+ * @property {'briefing' | 'alert' | 'reply'} kind
+ * @property {Array<{ title: string, topic: string, url: string, summary?: string, publisher?: string }>} items
  */
 
 /** Longer than any source window (max 30 days), so pruned items never come back. */
@@ -52,6 +63,8 @@ export const POOL_HOURS = 48;
 export const RECENT_HOURS = 7 * 24; // a week: a story told on Monday is not news again on Thursday
 /** A source failing this long is named in the briefing even if its error usually passes (429/503). */
 export const LONG_FAILING_HOURS = 24;
+/** A reply to an older message is answered without knowing which story it was about. */
+export const MESSAGES_DAYS = 7;
 
 /** @returns {State} */
 export const emptyState = () => ({
@@ -63,6 +76,9 @@ export const emptyState = () => ({
   recent: [],
   alerts: { date: null, count: 0 },
   failures: {},
+  messages: {},
+  telegram: { offset: null },
+  muteUntil: null,
 });
 
 /** @param {unknown} value */
@@ -95,6 +111,9 @@ export async function loadState(path) {
     recent: Array.isArray(data.recent) ? data.recent : [],
     alerts: isRecord(data.alerts) ? { date: data.alerts.date ?? null, count: Number(data.alerts.count) || 0 } : { date: null, count: 0 },
     failures: isRecord(data.failures) ? data.failures : {},
+    messages: isRecord(data.messages) ? data.messages : {},
+    telegram: { offset: Number.isFinite(data.telegram?.offset) ? data.telegram.offset : null },
+    muteUntil: typeof data.muteUntil === 'string' ? data.muteUntil : null,
   };
 }
 
@@ -120,6 +139,10 @@ export function prune(state, now, days = RETENTION_DAYS) {
       Object.entries(state.pool).filter(([, e]) => new Date(e.scoredAt).getTime() >= t - POOL_HOURS * 3_600_000),
     ),
     recent: state.recent.filter((r) => new Date(r.at).getTime() >= t - RECENT_HOURS * 3_600_000),
+    messages: Object.fromEntries(
+      Object.entries(state.messages).filter(([, m]) => new Date(m.at).getTime() >= t - MESSAGES_DAYS * 86_400_000),
+    ),
+    muteUntil: state.muteUntil && new Date(state.muteUntil).getTime() > t ? state.muteUntil : null,
   };
 }
 
@@ -235,6 +258,9 @@ export async function saveState(path, state) {
     recent: state.recent,
     pool: sorted(state.pool),
     failures: sorted(state.failures),
+    messages: state.messages,
+    telegram: state.telegram,
+    muteUntil: state.muteUntil,
   };
   await mkdir(dirname(path), { recursive: true }); // a new data repo has no state/ yet
   // Write and rename: a run that dies halfway never leaves a broken state behind.

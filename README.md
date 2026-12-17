@@ -42,6 +42,20 @@ ya te mandó.
 Si la IA falla a esa hora, el noticiero sale igual con lo que ya se puntuó durante el día; si no hay nada,
 ordenado solo por señales objetivas, y lo avisa.
 
+### Háblale
+
+Contéstale a cualquier mensaje de Alfred (o escríbele) y te responde en la siguiente revisión de cada hora:
+
+- **"explícamelo"**, **"cuéntame más"** sobre una noticia: la busca en Google Noticias, lee varios artículos y
+  te cuenta lo que no te había dicho, con enlaces a las fuentes. Si citas el titular, sabe cuál es.
+- **"¿qué pasó con…?"**: busca y te contesta igual, solo con lo que ha leído.
+- **"más de esto"** / **"menos de esto"**: lo apunta en `state/preferences.json` (repo de datos) y lo tiene en
+  cuenta al puntuar. **"preferencias"** las lista y **"olvida la 2"** borra una.
+- **"silencio 2 h"**, **"no me avises hasta mañana"**: pausa los avisos (el noticiero sale igual). **"estado"**:
+  cómo va Alfred.
+
+Solo escucha al chat de `TELEGRAM_CHAT_ID`: lo que otra persona le escriba al bot se ignora.
+
 ### Dos repos: el motor y tus datos
 
 - **Este repo (público)**: el código, una configuración de ejemplo y los workflows. En un repo público,

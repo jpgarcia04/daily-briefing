@@ -47,12 +47,13 @@ export const isTemporary = (error) => /\bHTTP (429|503)\b/.test(error ?? '');
  * @param {{ has: (key: string) => boolean }} [params.alreadySent] Keys to skip: delivered, read by the hourly checks or pooled.
  * @param {Scored[]} [params.pool] Items the hourly checks already scored, waiting for this briefing.
  * @param {Array<string | { title: string, topic?: string, original?: string }>} [params.known] Stories already told (alerts, yesterday's briefing).
+ * @param {string[]} [params.preferences] Learned in the chat, for the scoring prompt.
  * @param {string[]} [params.longFailing] Sources failing for a long time, even with errors that
  *   usually pass by themselves (429/503): they are named in the message.
  * @param {(ms: number) => Promise<void>} [params.sleepImpl]
- * @returns {Promise<{ messages: string[], stats: BriefingStats, sentKeys: string[], sentTitles: Array<{ title: string, topic: string, original: string }>, seenKeys: string[], log: object[] }>}
+ * @returns {Promise<{ messages: string[], stats: BriefingStats, sentKeys: string[], sentTitles: Array<{ title: string, topic: string, original: string }>, seenKeys: string[], log: object[], sentItems: Scored[] }>}
  */
-export async function runBriefing({ profile, sources, env = process.env, fetchImpl, now = new Date(), alreadySent, pool = [], known = [], longFailing = [], sleepImpl }) {
+export async function runBriefing({ profile, sources, env = process.env, fetchImpl, now = new Date(), alreadySent, pool = [], known = [], longFailing = [], preferences = [], sleepImpl }) {
   const results = await collectAll(sources, { env, fetchImpl });
   const failed = results.filter((r) => r.status === 'fail');
   const items = results.flatMap((r) => r.items);
@@ -75,7 +76,7 @@ export async function runBriefing({ profile, sources, env = process.env, fetchIm
     env,
     fetchImpl,
     sleepImpl,
-    context: { matches: matches.map((m) => m.title), known },
+    context: { matches: matches.map((m) => m.title), known, preferences },
   });
   // Pooled items were scored earlier in the day: a failing model now does not ruin the briefing.
   const aiUsed = scored.model !== null || pool.length > 0;
@@ -108,6 +109,7 @@ export async function runBriefing({ profile, sources, env = process.env, fetchIm
   return {
     messages,
     sentKeys: selected,
+    sentItems: [...sentItems],
     // What the AI read now, so the hourly checks after the briefing do not read it again.
     seenKeys: [...scored.scoredKeys, ...repeats.flatMap(({ candidate }) => keysOf(candidate))],
     sentTitles: sections.flatMap((s) => s.items.map((i) => ({ title: i.titleEs || i.title, topic: i.topic, original: i.title }))),

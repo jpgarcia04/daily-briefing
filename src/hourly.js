@@ -40,6 +40,7 @@ import { scoreLog } from './scorelog.js';
  * @property {boolean} silent Send them without sound.
  * @property {string[]} alertedKeys Keys of what the messages contain.
  * @property {Array<{ title: string, topic: string, original: string }>} alertedTitles
+ * @property {Scored[]} alertedItems What the alert messages contain, for the chat (replies to them).
  * @property {string[]} seenKeys Everything the AI read this run.
  * @property {Record<string, PoolEntry>} alertedPool The alerted items as pool entries: they go to
  *   the pool instead if the alert could not be sent.
@@ -58,13 +59,14 @@ import { scoreLog } from './scorelog.js';
  * @param {Profile} params.profile
  * @param {Source[]} params.sources
  * @param {State} params.state
+ * @param {string[]} [params.preferences] Learned in the chat, for the scoring prompt.
  * @param {NodeJS.ProcessEnv} [params.env]
  * @param {typeof fetch} [params.fetchImpl]
  * @param {Date} [params.now]
  * @param {(ms: number) => Promise<void>} [params.sleepImpl]
  * @returns {Promise<HourlyResult>}
  */
-export async function runHourly({ profile, sources, state, env = process.env, fetchImpl, now = new Date(), sleepImpl }) {
+export async function runHourly({ profile, sources, state, preferences = [], env = process.env, fetchImpl, now = new Date(), sleepImpl }) {
   const alerts = profile.alerts;
   const results = await collectAll(sources, { env, fetchImpl });
   const failed = results.filter((r) => r.status === 'fail');
@@ -79,6 +81,7 @@ export async function runHourly({ profile, sources, state, env = process.env, fe
     silent: true,
     alertedKeys: [],
     alertedTitles: [],
+    alertedItems: [],
     seenKeys: [],
     pool: {},
     alertedPool: {},
@@ -128,6 +131,7 @@ export async function runHourly({ profile, sources, state, env = process.env, fe
     fetchImpl,
     sleepImpl,
     context: {
+      preferences,
       known: [...state.recent, ...Object.values(state.pool).map((e) => ({ title: e.titleEs || e.title, topic: e.topic }))],
     },
   });
@@ -164,6 +168,7 @@ export async function runHourly({ profile, sources, state, env = process.env, fe
   // briefing instead of sending a burst of alerts.
   else if (Object.keys(state.seen).length === 0) result.stats.skipped = 'primera revisión: solo guarda';
   else if (worthNow.length === 0) result.stats.skipped = 'nada para ahora';
+  else if (state.muteUntil && now.getTime() < new Date(state.muteUntil).getTime()) result.stats.skipped = 'pausa pedida por el chat';
   else if (isQuiet(now, profile.timezone, /** @type {[string, string]} */ (alerts.quiet_hours))) result.stats.skipped = 'horas de silencio';
   else if (sentToday >= alerts.max_per_day) result.stats.skipped = `límite diario (${alerts.max_per_day})`;
   else chosen = worthNow;
@@ -180,6 +185,7 @@ export async function runHourly({ profile, sources, state, env = process.env, fe
     result.alertedKeys = kept.flatMap((i) => i.memberKeys ?? [i.key]);
     result.alertedTitles = kept.map((i) => ({ title: i.titleEs || i.title, topic: i.topic, original: i.title }));
     for (const i of kept) result.alertedPool[i.key] = toPoolEntry(i, now);
+    result.alertedItems = kept;
     result.silent = !kept.some((i) => i.score >= alerts.loud_min_score && i.tags.some((t) => alerts.loud_tags.includes(t)));
     result.stats.alerted = kept.length;
     result.stats.loud = !result.silent;
