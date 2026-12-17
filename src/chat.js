@@ -174,7 +174,7 @@ async function askChain(profile, chain, messages, ctx) {
 export async function gatherArticles({ story, query, queryEn }, ctx = {}) {
   /** @type {import('./sources/index.js').Item[]} */
   const found = [];
-  const search = async (/** @type {string} */ q, lang, country) => {
+  const search = async (/** @type {string} */ q, /** @type {string} */ lang, /** @type {string} */ country) => {
     try {
       const source = /** @type {any} */ ({ id: 'chat', type: 'google_news', topic: story?.topic ?? 'chat', official: false, enabled: true, query: q, lang, country, when: '7d' });
       found.push(...(await fetchGoogleNews(source, { fetchImpl: ctx.fetchImpl, gapMs: ctx.gapMs, retryDelayMs: 3_000 })).slice(0, 6));
@@ -245,9 +245,11 @@ export async function research({ profile, chain, story, request, query, queryEn,
     { role: 'system', content: researchPrompt(profile, { story, request }) },
     { role: 'user', content: `Artículos (${articles.length}):\n${input}` },
   ], ctx);
-  const answer = typeof (/** @type {any} */ (data)?.answer) === 'string' ? /** @type {any} */ (data).answer.trim() : '';
+  const reply = /** @type {{ answer?: unknown, used?: unknown }} */ (data ?? {});
+  const answer = typeof reply.answer === 'string' ? reply.answer.trim() : '';
   if (!answer) throw new Error('the AI wrote no answer');
-  const used = Array.isArray(/** @type {any} */ (data)?.used) ? /** @type {any} */ (data).used.map(Number).filter((n) => articles[n]) : [];
+  /** @type {number[]} */
+  const used = Array.isArray(reply.used) ? reply.used.map(Number).filter((n) => articles[n]) : [];
   const cited = (used.length > 0 ? used.map((n) => articles[n]) : articles).slice(0, ARTICLES_TO_READ);
   const heading = story ? story.title : query;
   const links = cited.map((a) => `<a href="${escapeHtml(a.url).replace(/"/g, '&quot;')}">${escapeHtml(a.publisher || new URL(a.url).hostname)}</a>`).join(' · ');
@@ -433,7 +435,7 @@ async function handle(u, { message, story, profile, chain, now, ctx, result }) {
 export function parsePreferences(text) {
   const data = JSON.parse(text);
   if (!Array.isArray(data?.items)) throw new Error('Unrecognised preferences file');
-  return data.items.filter((p) => typeof p?.text === 'string' && p.text.trim());
+  return data.items.filter((/** @type {any} */ p) => typeof p?.text === 'string' && p.text.trim());
 }
 
 /** @param {Preference[]} preferences */
