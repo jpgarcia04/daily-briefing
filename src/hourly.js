@@ -60,13 +60,14 @@ import { scoreLog } from './scorelog.js';
  * @param {Source[]} params.sources
  * @param {State} params.state
  * @param {string[]} [params.preferences] Learned in the chat, for the scoring prompt.
+ * @param {string[]} [params.style] How to write (asked in the chat), for headlines and summaries.
  * @param {NodeJS.ProcessEnv} [params.env]
  * @param {typeof fetch} [params.fetchImpl]
  * @param {Date} [params.now]
  * @param {(ms: number) => Promise<void>} [params.sleepImpl]
  * @returns {Promise<HourlyResult>}
  */
-export async function runHourly({ profile, sources, state, preferences = [], env = process.env, fetchImpl, now = new Date(), sleepImpl }) {
+export async function runHourly({ profile, sources, state, preferences = [], style = [], env = process.env, fetchImpl, now = new Date(), sleepImpl }) {
   const alerts = profile.alerts;
   const results = await collectAll(sources, { env, fetchImpl });
   const failed = results.filter((r) => r.status === 'fail');
@@ -132,6 +133,7 @@ export async function runHourly({ profile, sources, state, preferences = [], env
     sleepImpl,
     context: {
       preferences,
+      style,
       known: [...state.recent, ...Object.values(state.pool).map((e) => ({ title: e.titleEs || e.title, topic: e.topic }))],
     },
   });
@@ -178,7 +180,7 @@ export async function runHourly({ profile, sources, state, preferences = [], env
     const sections = Object.entries(profile.topics)
       .map(([name, topic]) => ({ name, topic, matches: [], items: chosen.filter((c) => c.topic === name) }))
       .filter((s) => s.items.length > 0);
-    const written = await writeSummaries(sections, profile, profile.llm.write ?? profile.llm.briefing, { env, fetchImpl, sleepImpl });
+    const written = await writeSummaries(sections, profile, profile.llm.write ?? profile.llm.briefing, { env, fetchImpl, sleepImpl, style });
     result.stats.llmErrors.push(...written.errors.map((e) => `resúmenes: ${e}`));
     const kept = sections.flatMap((s) => s.items);
     result.messages = composeAlert(sections, { now, timeZone: profile.timezone });

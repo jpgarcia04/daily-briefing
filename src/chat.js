@@ -20,7 +20,11 @@ import { CHAT_TURNS } from './state.js';
 /** @typedef {SentMessage['items'][number]} Story */
 /** @typedef {import('./state.js').ChatTurn} ChatTurn */
 
-/** @typedef {{ at: string, text: string, topic?: string }} Preference */
+/**
+ * Something learned in the chat. Without `kind` it is about what to send ("más de esto");
+ * `ajuste` is about how to write it ("resúmenes de IA más cortos").
+ * @typedef {{ at: string, text: string, topic?: string, kind?: 'ajuste' }} Preference
+ */
 
 export const MAX_PREFERENCES = 30;
 const MAX_CONTEXT_STORIES = 25;
@@ -32,7 +36,7 @@ const MIN_ARTICLE_TEXT = 400;
 export const MAX_TASKS_PER_MESSAGE = 3;
 const TURN_MAX_CHARS = 400; // 20 turns stay ~2.5K tokens, so Groq (8K TPM) can still answer
 
-export const INTENTS = /** @type {const} */ (['explicar', 'concepto', 'pregunta', 'mas', 'menos', 'silencio', 'reanudar', 'estado', 'preferencias', 'olvidar', 'charla']);
+export const INTENTS = /** @type {const} */ (['explicar', 'concepto', 'pregunta', 'mas', 'menos', 'ajuste', 'silencio', 'reanudar', 'estado', 'preferencias', 'olvidar', 'charla']);
 
 const Understood = z.object({
   id: z.coerce.number().int(),
@@ -107,10 +111,10 @@ export function understandPrompt(profile, preferences, now, history = []) {
   const who = profile.name || 'el usuario';
   const { date, time } = localParts(now, profile.timezone);
   const topics = Object.entries(profile.topics).map(([name, t]) => `${name} (${t.label})`).join(', ');
-  const prefs = preferences.length ? preferences.map((p, i) => `${i}: ${p.text}`).join('\n') : '(ninguna)';
+  const prefs = preferences.length ? preferences.map((p, i) => `${i}: ${p.kind === 'ajuste' ? '(ajuste de redacción) ' : ''}${p.text}`).join('\n') : '(ninguna)';
   return `Eres Alfred, el mayordomo de noticias de ${who} en Telegram. Te llegan sus mensajes. Ahora son las ${time} del ${date} (hora local).
 Temas del noticiero: ${topics}.
-Preferencias que ya te ha pedido (índice: texto):
+Preferencias y ajustes que ya te ha pedido (índice: texto):
 ${prefs}
 
 ${historyBlock(history, who)}Cada mensaje trae "noticias": las de el mensaje al que responde o, si no responde a ninguno, las de tus últimos mensajes. "cita" es la parte que citó, si citó algo.
@@ -121,6 +125,7 @@ Para cada mensaje devuelve:
   concepto: no entiende un término, una tecnología o una idea ("¿qué es un LLM?", "no entiendo qué es WebGPU", "¿qué significa esto?").
   pregunta: pregunta por algo de actualidad que no es una de esas noticias, o pide buscar algo.
   mas / menos: quiere más o menos noticias de algo ("me encanta", "esto no me interesa", "menos política").
+  ajuste: quiere que cambies CÓMO le escribes los titulares y resúmenes ("resúmenes de IA más cortos", "explica más lo técnico", "sin emojis", "titulares más claros").
   silencio: que no le avises durante un tiempo. reanudar: que vuelvas a avisar.
   estado: cómo estás funcionando. preferencias: qué has aprendido de él. olvidar: que borres una preferencia.
   charla: cualquier otra cosa (saludo, gracias, algo que no entiendes).
@@ -130,6 +135,7 @@ Para cada mensaje devuelve:
   En concepto, pon query (y query_en) SOLO si el término es muy reciente o muy concreto y puede que no lo conozcas bien; si lo conoces, null.
 - hours (silencio): horas de pausa, contando desde ahora (por ejemplo "hasta mañana" = hasta las 9:00 de mañana).
 - preference (mas y menos): la preferencia en una frase corta y concreta, en tercera persona ("Quiere más noticias de fichajes del Barça", "No le interesan las rondas de financiación de IA"). topic: el tema, si encaja en uno.
+  En ajuste: la instrucción de redacción, corta y concreta ("En IA, resúmenes de 2 frases como mucho", "Explica los términos técnicos en el resumen"). Si es solo de un tema, nómbralo en la frase y pon topic.
 - forget (olvidar): índice de la preferencia a borrar.
 - reply (solo charla, o explicar sin noticia clara): respuesta corta y amable en español, como mayordomo. Si es explicar y no sabes de qué noticia habla, pregúntaselo.
 Usa la conversación anterior para entender a qué se refiere ("¿y eso?", "lo de ayer", "la segunda").
@@ -309,7 +315,7 @@ export function statusText(state, preferences, profile) {
     `• Último noticiero: ${escapeHtml(state.lastBriefing ?? 'ninguno todavía')}`,
     `• Avisos hoy: ${state.alerts.count}${state.muteUntil ? ` · en pausa hasta ${escapeHtml(localTime(state.muteUntil, profile.timezone))}` : ''}`,
     `• Guardadas para el próximo noticiero: ${Object.keys(state.pool).length}`,
-    `• Preferencias aprendidas: ${preferences.length}`,
+    `• Preferencias aprendidas: ${preferences.filter((p) => p.kind !== 'ajuste').length} · ajustes de redacción: ${preferences.filter((p) => p.kind === 'ajuste').length}`,
     failing.length
       ? `• Fuentes con fallos: ${failing.map(([id, since]) => `${escapeHtml(id)} (desde ${escapeHtml(localTime(since, profile.timezone))})`).join(', ')}`
       : '• Todas las fuentes funcionan.',
@@ -497,6 +503,13 @@ async function handle(u, { message, story, profile, chain, now, ctx, result, his
     }
     case 'concepto':
       return explainConcept({ profile, chain, term: u.term || message.text, story, request: message.text, query: u.query, queryEn: u.query_en, history, ctx });
+    case 'ajuste': {
+      const text = (u.preference || message.text).trim();
+      const topic = u.topic && profile.topics[u.topic] ? u.topic : undefined;
+      const entry = { at: now.toISOString(), text, kind: /** @type {const} */ ('ajuste'), ...(topic ? { topic } : {}) };
+      result.preferences = [...result.preferences, entry].slice(-MAX_PREFERENCES);
+      return { text: `Apuntado para cuando redacte: ${escapeHtml(entry.text)}. Desde la próxima revisión.` };
+    }
     case 'mas':
     case 'menos': {
       const text = (u.preference || message.text).trim();
@@ -518,8 +531,8 @@ async function handle(u, { message, story, profile, chain, now, ctx, result, his
     case 'preferencias':
       return {
         text: result.preferences.length
-          ? `Lo que he aprendido de ti:\n${result.preferences.map((p, i) => `${i + 1}. ${escapeHtml(p.text)}`).join('\n')}\n\nPara borrar una, dime "olvida la 2" (o la que sea).`
-          : 'Aún no me has pedido nada. Responde a una noticia con "más de esto" o "menos de esto".',
+          ? `Lo que he aprendido de ti:\n${result.preferences.map((p, i) => `${i + 1}. ${p.kind === 'ajuste' ? '✍️ ' : ''}${escapeHtml(p.text)}`).join('\n')}\n\n✍️ = cómo te lo escribo. Para borrar una, dime "olvida la 2" (o la que sea).`
+          : 'Aún no me has pedido nada. Responde a una noticia con "más de esto" o "menos de esto", o dime cómo quieres que te escriba ("resúmenes más cortos").',
       };
     case 'olvidar': {
       const index = u.forget;

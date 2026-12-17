@@ -118,7 +118,8 @@ export async function runOnce({ mode, profile, sources, state: initial, persist,
     }
   }
   const preferencesChanged = preferences !== savedPreferences;
-  const preferenceTexts = preferences.map((p) => p.text);
+  const preferenceTexts = preferences.filter((p) => p.kind !== 'ajuste').map((p) => p.text);
+  const style = preferences.filter((p) => p.kind === 'ajuste').map((p) => p.text);
 
   const { date: today } = localParts(now, profile.timezone);
   const label = publicSourceLabel(sources);
@@ -132,7 +133,7 @@ export async function runOnce({ mode, profile, sources, state: initial, persist,
   }
 
   if (task === 'hourly') {
-    const result = await runHourly({ profile, sources, state, preferences: preferenceTexts, now, env, fetchImpl, sleepImpl });
+    const result = await runHourly({ profile, sources, state, preferences: preferenceTexts, style, now, env, fetchImpl, sleepImpl });
     const { stats } = result;
     await report(
       [
@@ -179,6 +180,7 @@ export async function runOnce({ mode, profile, sources, state: initial, persist,
     known: state.recent,
     longFailing: longFailing(state, now),
     preferences: preferenceTexts,
+    style,
     alreadySent: skipSet(state),
     env,
     fetchImpl,

@@ -4,6 +4,7 @@ import { chatJson } from '../llm/client.js';
 import { errorMessage } from '../collect.js';
 import { pool } from '../lib/pool.js';
 import { readArticle } from './article.js';
+import { styleBlock } from './score.js';
 
 /** @typedef {import('./score.js').Scored} Scored */
 /** @typedef {import('./select.js').Section} Section */
@@ -34,8 +35,9 @@ const Entry = z.object({
 /**
  * @param {Profile} profile
  * @param {Set<string>} topics Topics present in this batch.
+ * @param {string[]} [style] How the user asked, in the chat, to have things written.
  */
-export function writeSystemPrompt(profile, topics) {
+export function writeSystemPrompt(profile, topics, style = []) {
   const who = profile.name || 'el usuario';
   const lines = Object.entries(profile.topics)
     .filter(([name]) => topics.has(name))
@@ -57,7 +59,7 @@ Después, para cada noticia que se queda, escribe summary_es en español de Espa
 - Si no hay texto, o el texto no aporta nada que no diga ya el titular, deja summary_es vacío (""). Vacío es mejor que repetir.
 - No empieces con "Esta noticia", "El artículo" o parecido. Sin opiniones ni adornos. Texto plano, sin HTML.
 
-Ejemplo (inventado). Titular: "La empresa Solaria Norte abrirá una fábrica de paneles en Jaén".
+${styleBlock(who, style)}Ejemplo (inventado). Titular: "La empresa Solaria Norte abrirá una fábrica de paneles en Jaén".
 Mal (repite el titular): "Solaria Norte construirá en Jaén una planta para fabricar paneles solares."
 Bien (aporta): "Invertirá 120 millones y creará 400 empleos; abrirá en 2028 y será la mayor de Andalucía, según la Junta."
 
@@ -117,13 +119,13 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * @param {Map<number, Written>} written
  * @param {LlmContext} ctx
  */
-async function writeWith(provider, pieces, profile, written, ctx) {
+async function writeWith(provider, pieces, profile, written, ctx, style = []) {
   for (const [index, batch] of batchByChars(pieces, provider).entries()) {
     if (index > 0 && provider.gap_seconds > 0) await (ctx.sleepImpl ?? sleep)(provider.gap_seconds * 1000);
     const { data, finishReason } = await chatJson(
       provider,
       [
-        { role: 'system', content: writeSystemPrompt(profile, new Set(batch.map((p) => p.item.topic))) },
+        { role: 'system', content: writeSystemPrompt(profile, new Set(batch.map((p) => p.item.topic)), style) },
         { role: 'user', content: writeUserPrompt(batch) },
       ],
       ctx,
@@ -172,11 +174,11 @@ async function writeWith(provider, pieces, profile, written, ctx) {
  * @param {Section[]} sections
  * @param {Profile} profile
  * @param {string[]} chain Provider names, in order.
- * @param {LlmContext & { readImpl?: (item: Scored, ctx: object) => Promise<ArticleText> }} [ctx]
+ * @param {LlmContext & { readImpl?: (item: Scored, ctx: object) => Promise<ArticleText>, style?: string[] }} [ctx]
  * @returns {Promise<WriteResult>}
  */
 export async function writeSummaries(sections, profile, chain, ctx = {}) {
-  const { readImpl = readArticle, ...llmCtx } = ctx;
+  const { readImpl = readArticle, style = [], ...llmCtx } = ctx;
   const items = sections.flatMap((s) => (s.topic.detail === 'summary' ? s.items : []));
   /** @type {WriteResult} */
   const result = { items: items.length, written: 0, dropped: 0, pagesRead: 0, blocked: 0, models: [], errors: [] };
@@ -202,7 +204,7 @@ export async function writeSummaries(sections, profile, chain, ctx = {}) {
     const provider = profile.llm.providers[name];
     const before = written.size;
     try {
-      await writeWith(provider, pending, profile, written, llmCtx);
+      await writeWith(provider, pending, profile, written, llmCtx, style);
     } catch (error) {
       result.errors.push(`${name} (${provider.model}): ${errorMessage(error)}`);
     }
