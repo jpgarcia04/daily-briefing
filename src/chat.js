@@ -10,6 +10,7 @@ import { readArticle } from './pipeline/article.js';
 import { escapeHtml } from './pipeline/compose.js';
 import { pool as runPool } from './lib/pool.js';
 import { isQuiet, localParts } from './schedule.js';
+import { CHAT_TURNS } from './state.js';
 
 /** @typedef {import('./config.js').Profile} Profile */
 /** @typedef {import('./state.js').State} State */
@@ -17,6 +18,7 @@ import { isQuiet, localParts } from './schedule.js';
 /** @typedef {import('./telegram.js').IncomingMessage} IncomingMessage */
 /** @typedef {import('./llm/client.js').LlmContext} LlmContext */
 /** @typedef {SentMessage['items'][number]} Story */
+/** @typedef {import('./state.js').ChatTurn} ChatTurn */
 
 /** @typedef {{ at: string, text: string, topic?: string }} Preference */
 
@@ -26,13 +28,17 @@ const MAX_MUTE_HOURS = 72;
 const ARTICLES_TO_READ = 5;
 const TEXT_PER_ARTICLE = 2500;
 const MIN_ARTICLE_TEXT = 400;
+/** At most this many things done for one message ("explícame esto y silencio 2 h"). */
+export const MAX_TASKS_PER_MESSAGE = 3;
+const TURN_MAX_CHARS = 400; // 20 turns stay ~2.5K tokens, so Groq (8K TPM) can still answer
 
-export const INTENTS = /** @type {const} */ (['explicar', 'pregunta', 'mas', 'menos', 'silencio', 'reanudar', 'estado', 'preferencias', 'olvidar', 'charla']);
+export const INTENTS = /** @type {const} */ (['explicar', 'concepto', 'pregunta', 'mas', 'menos', 'silencio', 'reanudar', 'estado', 'preferencias', 'olvidar', 'charla']);
 
 const Understood = z.object({
   id: z.coerce.number().int(),
   intent: z.enum(INTENTS).catch('charla'),
   item: z.coerce.number().int().nullish(),
+  term: z.string().max(200).nullish(),
   query: z.string().max(200).nullish(),
   query_en: z.string().max(200).nullish(),
   hours: z.coerce.number().positive().nullish(),
@@ -95,8 +101,9 @@ export function storiesFor(message, state, now) {
  * @param {Profile} profile
  * @param {Preference[]} preferences
  * @param {Date} now
+ * @param {ChatTurn[]} [history] The conversation so far, oldest first.
  */
-export function understandPrompt(profile, preferences, now) {
+export function understandPrompt(profile, preferences, now, history = []) {
   const who = profile.name || 'el usuario';
   const { date, time } = localParts(now, profile.timezone);
   const topics = Object.entries(profile.topics).map(([name, t]) => `${name} (${t.label})`).join(', ');
@@ -106,23 +113,53 @@ Temas del noticiero: ${topics}.
 Preferencias que ya te ha pedido (índice: texto):
 ${prefs}
 
-Cada mensaje trae "noticias": las de el mensaje al que responde o, si no responde a ninguno, las de tus últimos mensajes. "cita" es la parte que citó, si citó algo.
+${historyBlock(history, who)}Cada mensaje trae "noticias": las de el mensaje al que responde o, si no responde a ninguno, las de tus últimos mensajes. "cita" es la parte que citó, si citó algo.
 Para cada mensaje devuelve:
 - id
 - intent, una de:
   explicar: quiere saber más de una noticia ("explícamelo", "cuéntame más", "¿y esto?").
+  concepto: no entiende un término, una tecnología o una idea ("¿qué es un LLM?", "no entiendo qué es WebGPU", "¿qué significa esto?").
   pregunta: pregunta por algo de actualidad que no es una de esas noticias, o pide buscar algo.
   mas / menos: quiere más o menos noticias de algo ("me encanta", "esto no me interesa", "menos política").
   silencio: que no le avises durante un tiempo. reanudar: que vuelvas a avisar.
   estado: cómo estás funcionando. preferencias: qué has aprendido de él. olvidar: que borres una preferencia.
   charla: cualquier otra cosa (saludo, gracias, algo que no entiendes).
+- term (concepto): el término o la idea que quiere entender, tal cual.
 - item: índice de la noticia de la que habla, si es una de "noticias" (usa la cita o lo que diga); si no está claro, null.
 - query (explicar y pregunta): búsqueda para Google Noticias, de 3 a 8 palabras clave, en español; query_en: la misma en inglés si el tema se cubre mejor en inglés (tecnología, IA, internacional), si no null.
+  En concepto, pon query (y query_en) SOLO si el término es muy reciente o muy concreto y puede que no lo conozcas bien; si lo conoces, null.
 - hours (silencio): horas de pausa, contando desde ahora (por ejemplo "hasta mañana" = hasta las 9:00 de mañana).
 - preference (mas y menos): la preferencia en una frase corta y concreta, en tercera persona ("Quiere más noticias de fichajes del Barça", "No le interesan las rondas de financiación de IA"). topic: el tema, si encaja en uno.
 - forget (olvidar): índice de la preferencia a borrar.
 - reply (solo charla, o explicar sin noticia clara): respuesta corta y amable en español, como mayordomo. Si es explicar y no sabes de qué noticia habla, pregúntaselo.
+Usa la conversación anterior para entender a qué se refiere ("¿y eso?", "lo de ayer", "la segunda").
+Si un mensaje pide varias cosas distintas (dos temas, o una pregunta y un silencio), devuelve una entrada por cada una con el mismo id, como mucho ${MAX_TASKS_PER_MESSAGE}.
 Responde SOLO con JSON: {"items":[{"id":0,"intent":"explicar","item":2,"query":"...","query_en":null}]}`;
+}
+
+/**
+ * The conversation so far, for the prompts.
+ * @param {ChatTurn[]} history
+ * @param {string} who
+ */
+export function historyBlock(history, who) {
+  if (history.length === 0) return '';
+  const lines = history.map((t) => `${t.role === 'user' ? who : 'Alfred'}: ${t.text}`).join('\n');
+  return `Conversación reciente (lo más nuevo al final):\n${lines}\n\n`;
+}
+
+/**
+ * Adds a turn to the conversation memory (plain text, trimmed).
+ * @param {State} state
+ * @param {ChatTurn['role']} role
+ * @param {string} text
+ * @param {Date} now
+ * @returns {State}
+ */
+export function addTurn(state, role, text, now) {
+  const plain = text.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&').trim();
+  const clipped = plain.length > TURN_MAX_CHARS ? `${plain.slice(0, TURN_MAX_CHARS - 1)}…` : plain;
+  return { ...state, chat: [...state.chat, { at: now.toISOString(), role, text: clipped }].slice(-CHAT_TURNS) };
 }
 
 /**
@@ -208,14 +245,14 @@ export async function gatherArticles({ story, query, queryEn }, ctx = {}) {
 
 /**
  * @param {Profile} profile
- * @param {{ story?: Story, request: string }} params
+ * @param {{ story?: Story, request: string, history?: ChatTurn[] }} params
  */
-export function researchPrompt(profile, { story, request }) {
+export function researchPrompt(profile, { story, request, history = [] }) {
   const who = profile.name || 'el usuario';
   const told = story
     ? `Ya le contaste esta noticia: "${story.title}"${story.summary ? `, con este resumen: "${story.summary}"` : ''}. No se lo repitas: cuéntale lo que NO le dijiste.`
     : '';
-  return `Eres Alfred, el mayordomo de noticias de ${who}. Te ha escrito: "${request}". ${told}
+  return `Eres Alfred, el mayordomo de noticias de ${who}. ${historyBlock(history, who)}Te ha escrito: "${request}". ${told}
 Te paso artículos que acabas de leer (de varios medios). Escribe la respuesta en español:
 - Solo con información de esos textos. No completes con lo que sepas tú ni inventes cifras, nombres o fechas.
 - Lo que aporta de verdad: contexto, detalles concretos (quién, cuánto, cuándo, cómo), qué opinan las partes, qué viene después y por qué le importa a ${who}.
@@ -234,15 +271,16 @@ Responde SOLO con JSON: {"answer":"...","used":[0,2]} (used: ids de los artícul
  * @param {string} params.request What the user wrote.
  * @param {string} params.query
  * @param {string | null} [params.queryEn]
+ * @param {ChatTurn[]} [params.history]
  * @param {LlmContext & { gapMs?: number, readImpl?: typeof readArticle }} params.ctx
  * @returns {Promise<{ text: string, sources: Story[] } | null>}
  */
-export async function research({ profile, chain, story, request, query, queryEn, ctx }) {
+export async function research({ profile, chain, story, request, query, queryEn, history = [], ctx }) {
   const articles = await gatherArticles({ story, query, queryEn }, ctx);
   if (articles.length === 0) return null;
   const input = articles.map((a, id) => JSON.stringify({ id, medio: a.publisher, titular: a.title, texto: a.text })).join('\n');
   const { data } = await askChain(profile, chain, [
-    { role: 'system', content: researchPrompt(profile, { story, request }) },
+    { role: 'system', content: researchPrompt(profile, { story, request, history }) },
     { role: 'user', content: `Artículos (${articles.length}):\n${input}` },
   ], ctx);
   const reply = /** @type {{ answer?: unknown, used?: unknown }} */ (data ?? {});
@@ -296,6 +334,65 @@ const localTime = (iso, timeZone) => {
  */
 
 /**
+ * @param {Profile} profile
+ * @param {{ term: string, story?: Story, request: string, history?: ChatTurn[], withArticles: boolean }} params
+ */
+export function conceptPrompt(profile, { term, story, request, history = [], withArticles }) {
+  const who = profile.name || 'el usuario';
+  const about = story ? ` Le sale en esta noticia: "${story.title}"${story.summary ? ` (${story.summary})` : ''}.` : '';
+  const sources = withArticles
+    ? `Te paso artículos que acabas de leer: úsalos para lo reciente y para el contexto de la noticia; lo general puedes explicarlo con lo que sabes.`
+    : `No hay artículos: explícalo con lo que sabes.`;
+  const reader = profile.about ? `Sobre ${who}: ${profile.about}\n` : '';
+  return `Eres Alfred, el mayordomo de noticias de ${who}. ${reader}${historyBlock(history, who)}Te ha escrito: "${request}". Quiere entender: "${term}".${about}
+${sources}
+Escribe la explicación en español, como un buen profesor:
+- Primero qué es, en una o dos frases sencillas.
+- Luego cómo funciona o por qué importa, con un ejemplo o una comparación con algo que ya conozca (según lo que sabes de ${who}).
+- Si viene de una noticia, termina con qué significa en esa noticia en concreto.
+- Si no estás seguro de algo (un término muy nuevo), dilo en vez de inventar.
+- Entre 100 y 200 palabras, en párrafos cortos, texto plano sin HTML ni markdown.
+Responde SOLO con JSON: {"answer":"...","used":[0]} (used: ids de los artículos que usaste, [] si ninguno).`;
+}
+
+/**
+ * Explains a term or idea with the model's own knowledge, plus the story's article and a
+ * search when the term is too new for the model.
+ * @param {object} params
+ * @param {Profile} params.profile
+ * @param {string[]} params.chain
+ * @param {string} params.term
+ * @param {Story} [params.story]
+ * @param {string} params.request
+ * @param {string | null} [params.query]
+ * @param {string | null} [params.queryEn]
+ * @param {ChatTurn[]} [params.history]
+ * @param {LlmContext & { gapMs?: number, readImpl?: typeof readArticle }} params.ctx
+ * @returns {Promise<{ text: string, sources: Story[] }>}
+ */
+export async function explainConcept({ profile, chain, term, story, request, query, queryEn, history = [], ctx }) {
+  const articles = story || query ? await gatherArticles({ story, query: query ?? '', queryEn }, ctx) : [];
+  const input = articles.length
+    ? `Artículos (${articles.length}):\n${articles.map((a, id) => JSON.stringify({ id, medio: a.publisher, titular: a.title, texto: a.text })).join('\n')}`
+    : 'Sin artículos.';
+  const { data } = await askChain(profile, chain, [
+    { role: 'system', content: conceptPrompt(profile, { term, story, request, history, withArticles: articles.length > 0 }) },
+    { role: 'user', content: input },
+  ], ctx);
+  const reply = /** @type {{ answer?: unknown, used?: unknown }} */ (data ?? {});
+  const answer = typeof reply.answer === 'string' ? reply.answer.trim() : '';
+  if (!answer) throw new Error('the AI wrote no answer');
+  /** @type {number[]} */
+  const used = Array.isArray(reply.used) ? reply.used.map(Number).filter((n) => articles[n]) : [];
+  const cited = used.map((n) => articles[n]);
+  const links = cited.map((a) => `<a href="${escapeHtml(a.url).replace(/"/g, '&quot;')}">${escapeHtml(a.publisher || new URL(a.url).hostname)}</a>`).join(' · ');
+  return {
+    text: `💡 <b>${escapeHtml(term)}</b>\n\n${escapeHtml(answer)}${links ? `\n\n<i>Fuentes:</i> ${links}` : ''}`,
+    sources: [...(story ? [story] : []), ...cited.map((a) => ({ title: a.title, topic: story?.topic ?? 'chat', url: a.url, publisher: a.publisher }))],
+  };
+}
+
+/**
  * Reads and answers the user's messages. Never throws: a failure is reported and the
  * messages not handled stay in Telegram for the next run.
  *
@@ -328,10 +425,10 @@ export async function converse({ profile, state, preferences, now, readUpdates, 
     return result;
   }
 
-  const chain = profile.llm.write ?? profile.llm.briefing;
+  const chain = profile.llm.chat ?? profile.llm.write ?? profile.llm.briefing;
   const batch = updates.messages.map((message) => ({ message, stories: storiesFor(message, state, now) }));
   const understood = await askChain(profile, chain, [
-    { role: 'system', content: understandPrompt(profile, preferences, now) },
+    { role: 'system', content: understandPrompt(profile, preferences, now, state.chat) },
     { role: 'user', content: `Mensajes (${batch.length}):\n${understandInput(batch)}` },
   ], ctx);
   if (!understood.data) {
@@ -339,34 +436,41 @@ export async function converse({ profile, state, preferences, now, readUpdates, 
     result.errors.push(...understood.errors.map((e) => `entender: ${e}`));
     return result;
   }
-  /** @type {Map<number, UnderstoodMessage>} */
+  /** @type {Map<number, UnderstoodMessage[]>} */
   const byId = new Map();
   for (const raw of /** @type {any} */ (understood.data)?.items ?? []) {
     const parsed = Understood.safeParse(raw);
-    if (parsed.success) byId.set(parsed.data.id, parsed.data);
+    if (!parsed.success) continue;
+    const tasks = byId.get(parsed.data.id) ?? [];
+    if (tasks.length < MAX_TASKS_PER_MESSAGE) byId.set(parsed.data.id, [...tasks, parsed.data]);
   }
 
   const silent = isQuiet(now, profile.timezone, /** @type {[string, string]} */ (profile.alerts.quiet_hours));
   for (const [id, { message, stories }] of batch.entries()) {
-    const u = byId.get(id) ?? { id, intent: /** @type {const} */ ('charla'), reply: null };
-    const story = u.item != null ? stories[u.item] : undefined;
-    result.log.push({ at: now.toISOString(), type: 'chat', text: message.text, intent: u.intent, story: story?.title });
-    try {
-      const answer = await handle(u, { message, story, profile, chain, now, ctx, result });
-      const sent = /** @type {any} */ (await reply(answer.text, { silent, replyTo: message.id }));
-      result.answered++;
-      if (sent?.messageId) {
-        result.state = {
-          ...result.state,
-          messages: { ...result.state.messages, [String(sent.messageId)]: { at: now.toISOString(), kind: 'reply', items: answer.sources ?? [] } },
-        };
-      }
-    } catch (error) {
-      result.errors.push(`mensaje: ${errorMessage(error)}`);
+    const tasks = byId.get(id) ?? [{ id, intent: /** @type {const} */ ('charla'), reply: null }];
+    const history = result.state.chat; // before this message, which the prompts quote on their own
+    result.state = addTurn(result.state, 'user', message.text, now);
+    for (const u of tasks) {
+      const story = u.item != null ? stories[u.item] : undefined;
+      result.log.push({ at: now.toISOString(), type: 'chat', text: message.text, intent: u.intent, story: story?.title });
       try {
-        await reply('Perdona, no he podido con esto ahora mismo. Inténtalo otra vez en un rato.', { silent, replyTo: message.id });
-      } catch {
-        // Telegram is down too: the error is already reported
+        const answer = await handle(u, { message, story, profile, chain, now, ctx, result, history });
+        const sent = /** @type {any} */ (await reply(answer.text, { silent, replyTo: message.id }));
+        result.answered++;
+        result.state = addTurn(result.state, 'alfred', answer.text, now);
+        if (sent?.messageId) {
+          result.state = {
+            ...result.state,
+            messages: { ...result.state.messages, [String(sent.messageId)]: { at: now.toISOString(), kind: 'reply', items: answer.sources ?? [] } },
+          };
+        }
+      } catch (error) {
+        result.errors.push(`mensaje: ${errorMessage(error)}`);
+        try {
+          await reply('Perdona, no he podido con esto ahora mismo. Inténtalo otra vez en un rato.', { silent, replyTo: message.id });
+        } catch {
+          // Telegram is down too: the error is already reported
+        }
       }
     }
     setOffset(message.updateId + 1); // handled (or apologised for): never answered twice
@@ -377,10 +481,10 @@ export async function converse({ profile, state, preferences, now, readUpdates, 
 
 /**
  * @param {UnderstoodMessage} u
- * @param {{ message: IncomingMessage, story?: Story, profile: Profile, chain: string[], now: Date, ctx: object, result: ConverseResult }} env
+ * @param {{ message: IncomingMessage, story?: Story, profile: Profile, chain: string[], now: Date, ctx: object, result: ConverseResult, history: ChatTurn[] }} env
  * @returns {Promise<{ text: string, sources?: Story[] }>}
  */
-async function handle(u, { message, story, profile, chain, now, ctx, result }) {
+async function handle(u, { message, story, profile, chain, now, ctx, result, history }) {
   switch (u.intent) {
     case 'explicar':
     case 'pregunta': {
@@ -388,9 +492,11 @@ async function handle(u, { message, story, profile, chain, now, ctx, result }) {
         return { text: escapeHtml(u.reply || '¿De qué noticia me hablas? Respóndeme sobre ella o cítala y te lo cuento.') };
       }
       const query = u.query || story?.title || message.text;
-      const found = await research({ profile, chain, story, request: message.text, query, queryEn: u.query_en, ctx });
+      const found = await research({ profile, chain, story, request: message.text, query, queryEn: u.query_en, history, ctx });
       return found ?? { text: `No he encontrado nada más sobre «${escapeHtml(query)}» en Google Noticias de esta semana.` };
     }
+    case 'concepto':
+      return explainConcept({ profile, chain, term: u.term || message.text, story, request: message.text, query: u.query, queryEn: u.query_en, history, ctx });
     case 'mas':
     case 'menos': {
       const text = (u.preference || message.text).trim();

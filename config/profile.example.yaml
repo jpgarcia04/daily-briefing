@@ -1,6 +1,7 @@
 # Example profile. In production the real one lives in the private data repo.
 # Each topic name must match the `topic` of its sources in sources.yaml.
 name: Alex
+about: Estudia programación y quiere entender bien la tecnología y la IA.   # the chat explains at this level
 timezone: Europe/Madrid
 briefing_time: "13:00"        # local time: the first hourly run past it sends the briefing
 
@@ -92,6 +93,7 @@ llm:
   # Tried in order. Flash-Lite goes first: Flash answers "high demand" (503) most days.
   briefing: [gemini-flash-lite, gemini-flash, groq]   # scoring
   write: [gemini-flash-lite, gemini-flash, groq]      # long summaries of the chosen items
+  chat: [gemini-flash, gemini-flash-lite, groq]      # Telegram answers: few calls, so the smarter model first
   providers:
     gemini-flash:
       api: gemini
