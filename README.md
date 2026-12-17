@@ -53,6 +53,10 @@ Contéstale a cualquier mensaje de Alfred (o escríbele) y te responde en la sig
   artículo de la noticia; solo busca si el término es muy nuevo. Explica al nivel de `about` del perfil.
 - **"más de esto"** / **"menos de esto"**: lo apunta en `state/preferences.json` (repo de datos) y lo tiene en
   cuenta al puntuar. **"preferencias"** las lista y **"olvida la 2"** borra una.
+- **Ajustes de redacción**: "los resúmenes de IA más cortos", "explica más lo técnico", "titulares sin emojis".
+  Se guardan en el mismo archivo (marcados como `ajuste`) y la IA los lee al escribir titulares y resúmenes.
+  Son instrucciones para la IA, no reglas fijas: lo que va por código (secciones, horarios, fuentes,
+  marcadores del fútbol) no cambia con ellos.
 - **"silencio 2 h"**, **"no me avises hasta mañana"**: pausa los avisos (el noticiero sale igual). **"estado"**:
   cómo va Alfred.
 

@@ -214,3 +214,17 @@ test('the chat chain is used for Telegram answers when the profile has one', asy
   assert.equal(calls.find((c) => c.llm === 'understand'), undefined); // the Gemini model was not asked
   assert.match(result.errors.join(' '), /backup/);
 });
+
+test('"resúmenes más cortos" is saved as a writing adjustment and listed apart', async () => {
+  const { result, replies } = await run(
+    [incoming('los resúmenes de IA hazlos más cortos')],
+    [{ id: 0, intent: 'ajuste', preference: 'En IA, resúmenes de 2 frases como mucho', topic: 'ai' }],
+    { preferences: [{ at: 'a', text: 'Quiere más IA' }] },
+  );
+  assert.deepEqual(result.preferences.at(-1), { at: NOW.toISOString(), text: 'En IA, resúmenes de 2 frases como mucho', kind: 'ajuste', topic: 'ai' });
+  assert.match(replies[0].text, /Apuntado para cuando redacte/);
+  assert.deepEqual(parsePreferences(serializePreferences(result.preferences)), result.preferences);
+
+  const { replies: listed } = await run([incoming('preferencias')], [{ id: 0, intent: 'preferencias' }], { preferences: result.preferences });
+  assert.match(listed[0].text, /1\. Quiere más IA\n2\. ✍️ En IA, resúmenes/);
+});

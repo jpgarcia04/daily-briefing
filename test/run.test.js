@@ -198,3 +198,17 @@ test('chat first: a pause asked this hour holds the alert; sent messages are rem
   assert.equal(loud.state.messages[id].kind, 'alert');
   assert.deepEqual(loud.state.messages[id].items.map((i) => i.url), ['https://lab.test/x']);
 });
+
+test('chat adjustments go to the writing instructions, not to what is chosen', async () => {
+  const systems = [];
+  const capture = async (url, init) => {
+    if (String(url).includes('googleapis.com')) systems.push(JSON.parse(init.body).messages[0].content);
+    return fetchImpl(url, init);
+  };
+  const preferences = [{ at: 'a', text: 'Quiere más IA' }, { at: 'b', text: 'Titulares sin emojis', kind: 'ajuste' }];
+  await runOnce({ ...base, fetchImpl: capture, mode: 'hourly', state: warm(), preferences, send: async () => ({ messageId: 1 }) });
+  const scoring = systems[0];
+  assert.match(scoring, /pedido por el chat \(pesan en la nota[^\n]*\n- Quiere más IA\n/);
+  assert.match(scoring, /Ajustes de redacción[^\n]*\n- Titulares sin emojis\n/);
+  assert.doesNotMatch(scoring.split('Ajustes de redacción')[0], /sin emojis/);
+});

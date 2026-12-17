@@ -127,3 +127,9 @@ test('same_as cycles or self links never drop anything', async () => {
   assert.equal(result.dropped, 0);
   assert.equal(sections[0].items.length, 2);
 });
+
+test('chat adjustments reach the summary writer', () => {
+  const system = writeSystemPrompt(profile, new Set(['ai']), ['En IA, dos frases como mucho']);
+  assert.match(system, /Ajustes de redacción que JP te ha pedido[^\n]*\n- En IA, dos frases como mucho\n/);
+  assert.doesNotMatch(writeSystemPrompt(profile, new Set(['ai'])), /Ajustes de redacción/);
+});

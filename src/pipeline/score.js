@@ -24,6 +24,7 @@ import { isGoogleNews, representativeScore } from './filter.js';
  * @typedef {object} ScoreContext Extra facts the model should know about.
  * @property {string[]} [matches] Match lines already in the briefing (results, fixtures).
  * @property {string[]} [preferences] What the user asked for in the chat ("más de esto", "menos de esto").
+ * @property {string[]} [style] How the user wants headlines and summaries written (asked in the chat).
  * @property {Array<string | KnownStory>} [known] Stories already told or already waiting for the
  *   briefing, oldest first. Each call only gets the newest ones of its own topics (see knownFor).
  */
@@ -85,6 +86,8 @@ export function systemPrompt(profile, topics, context = {}) {
     ? `\nPreferencias que ${who} te ha pedido por el chat (pesan en la nota, sobre todo si son recientes; las últimas mandan si se contradicen):\n${context.preferences.map((p) => `- ${p}`).join('\n')}\n`
     : '';
 
+  const style = styleBlock(who, context.style);
+
   return `Eres el editor del noticiero personal de ${who}. Valoras noticias según SUS intereses, no según su importancia general.
 
 Intereses por tema:
@@ -101,9 +104,20 @@ Si score es 5 o menos, o la noticia lleva same_as, devuelve SOLO id, score y sam
 ${extras.join('\n')}
 - tags: solo de esta lista y solo si aplican: ${TAGS.join(', ')}. "fichaje" solo si el fichaje está cerrado u oficial; si no, "rumor". "lesion" solo para lesiones confirmadas.
 
-Las señales (fuentes, oficial, puntos_hn) son orientativas: muchas fuentes suele significar que es relevante.
+${style}Las señales (fuentes, oficial, puntos_hn) son orientativas: muchas fuentes suele significar que es relevante.
 Responde SOLO con JSON con esta forma exacta, con una entrada por cada noticia recibida (no te saltes ninguna):
 {"items":[{"id":0,"score":3},{"id":1,"score":8,"title_es":"...","tags":[]},{"id":2,"score":7,"same_as":1}]}`;
+}
+
+/**
+ * How the user asked, in the chat, to have things written. Empty when nothing was asked.
+ * @param {string} who
+ * @param {string[] | undefined} style
+ */
+export function styleBlock(who, style) {
+  return style?.length
+    ? `\nAjustes de redacción que ${who} te ha pedido por el chat (aplícalos al escribir, sin saltarte las demás reglas ni inventar datos; si se contradicen, manda el último):\n${style.map((s) => `- ${s}`).join('\n')}\n\n`
+    : '';
 }
 
 /**
@@ -275,7 +289,7 @@ export function batchForScoring(candidates, profile, provider, context = {}) {
   const order = Object.keys(profile.topics);
   const sorted = [...candidates].sort((a, b) => order.indexOf(a.topic) - order.indexOf(b.topic));
   const knownBudget = Math.floor(provider.max_chars_per_call * KNOWN_SHARE);
-  const matches = { matches: context.matches, preferences: context.preferences };
+  const matches = { matches: context.matches, preferences: context.preferences, style: context.style };
   /** @type {Candidate[][]} */
   const batches = [];
   /** @type {Candidate[]} */
@@ -313,7 +327,7 @@ async function scoreBatch(provider, batch, profile, context, ctx) {
   const { data: reply, finishReason } = await chatJson(
     provider,
     [
-      { role: 'system', content: systemPrompt(profile, topics, { matches: context.matches, preferences: context.preferences, known }) },
+      { role: 'system', content: systemPrompt(profile, topics, { matches: context.matches, preferences: context.preferences, style: context.style, known }) },
       { role: 'user', content: userPrompt(batch, profile) },
     ],
     ctx,
