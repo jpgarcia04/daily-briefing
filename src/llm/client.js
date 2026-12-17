@@ -35,9 +35,10 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export class LlmError extends Error {}
 
 /**
- * Extracts a JSON object from a model reply, tolerating ```json fences
+ * Extracts a JSON object from a model reply, tolerating Markdown code fences
  * and text around it.
  * @param {string} text
+ * @param {string} [finishReason]
  * @returns {unknown}
  */
 export function extractJson(text, finishReason = '') {

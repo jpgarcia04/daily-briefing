@@ -17,7 +17,7 @@ export function googleNewsUrl(source) {
   if (source.section) {
     return `https://news.google.com/rss/headlines/section/topic/${source.section}?${new URLSearchParams(edition)}`;
   }
-  const q = source.when ? `${source.query} when:${source.when}` : source.query;
+  const q = source.when ? `${source.query} when:${source.when}` : (source.query ?? '');
   return `https://news.google.com/rss/search?${new URLSearchParams({ q, ...edition })}`;
 }
 

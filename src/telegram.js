@@ -49,6 +49,7 @@ export async function sendMessage({ token, chatId, text, parseMode, silent = fal
     throw new Error(`Message is ${length} characters; Telegram allows ${MAX_MESSAGE_LENGTH}`);
   }
 
+  /** @type {Record<string, unknown>} */
   const body = { chat_id: chatId, text, disable_web_page_preview: true };
   if (parseMode) body.parse_mode = parseMode;
   if (silent) body.disable_notification = true;

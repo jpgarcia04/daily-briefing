@@ -139,7 +139,7 @@ function espnScore(score) {
 export function espnMatch(event, league) {
   const comp = event.competitions?.[0] ?? {};
   const status = comp.status?.type ?? event.status?.type ?? {};
-  const side = (/** @type {string} */ where) => comp.competitors?.find((c) => c.homeAway === where) ?? {};
+  const side = (/** @type {string} */ where) => comp.competitors?.find((/** @type {any} */ c) => c.homeAway === where) ?? {};
   const home = side('home');
   const away = side('away');
   const state =
@@ -201,7 +201,7 @@ export async function fetchFootball(source, ctx = {}) {
   const own = data.matches ?? [];
   // A cup match ESPN also lists under a league football-data covers would show twice.
   const sameKickoff = (/** @type {any} */ m) =>
-    own.some((o) => Math.abs(new Date(o.utcDate).getTime() - new Date(m.utcDate).getTime()) < 3 * 3_600_000);
+    own.some((/** @type {any} */ o) => Math.abs(new Date(o.utcDate).getTime() - new Date(m.utcDate).getTime()) < 3 * 3_600_000);
   const cups = source.espn ? (await fetchEspnMatches(source.espn, ctx.fetchImpl)).filter((m) => !sameKickoff(m)) : [];
 
   const matches = [...own, ...cups].sort(
