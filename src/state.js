@@ -45,7 +45,11 @@ import { createHash } from 'node:crypto';
  *   to it can be about one of its stories. Kept MESSAGES_DAYS.
  * @property {{ offset: number | null }} telegram First update id not read yet (getUpdates).
  * @property {string | null} muteUntil ISO time until which no alert is sent (the briefing still is).
+ * @property {ChatTurn[]} chat The latest chat turns (CHAT_HOURS, at most CHAT_TURNS), so Alfred follows
+ *   the conversation.
  */
+
+/** @typedef {{ at: string, role: 'user' | 'alfred', text: string }} ChatTurn */
 
 /**
  * @typedef {object} SentMessage
@@ -65,6 +69,9 @@ export const RECENT_HOURS = 7 * 24; // a week: a story told on Monday is not new
 export const LONG_FAILING_HOURS = 24;
 /** A reply to an older message is answered without knowing which story it was about. */
 export const MESSAGES_DAYS = 7;
+/** Conversation memory: what was said in the last two days, up to ten exchanges. */
+export const CHAT_HOURS = 48;
+export const CHAT_TURNS = 20;
 
 /** @returns {State} */
 export const emptyState = () => ({
@@ -79,6 +86,7 @@ export const emptyState = () => ({
   messages: {},
   telegram: { offset: null },
   muteUntil: null,
+  chat: [],
 });
 
 /** @param {unknown} value */
@@ -114,6 +122,7 @@ export async function loadState(path) {
     messages: isRecord(data.messages) ? data.messages : {},
     telegram: { offset: Number.isFinite(data.telegram?.offset) ? data.telegram.offset : null },
     muteUntil: typeof data.muteUntil === 'string' ? data.muteUntil : null,
+    chat: Array.isArray(data.chat) ? data.chat : [],
   };
 }
 
@@ -143,6 +152,7 @@ export function prune(state, now, days = RETENTION_DAYS) {
       Object.entries(state.messages).filter(([, m]) => new Date(m.at).getTime() >= t - MESSAGES_DAYS * 86_400_000),
     ),
     muteUntil: state.muteUntil && new Date(state.muteUntil).getTime() > t ? state.muteUntil : null,
+    chat: state.chat.filter((c) => new Date(c.at).getTime() >= t - CHAT_HOURS * 3_600_000).slice(-CHAT_TURNS),
   };
 }
 
@@ -261,6 +271,7 @@ export async function saveState(path, state) {
     messages: state.messages,
     telegram: state.telegram,
     muteUntil: state.muteUntil,
+    chat: state.chat,
   };
   await mkdir(dirname(path), { recursive: true }); // a new data repo has no state/ yet
   // Write and rename: a run that dies halfway never leaves a broken state behind.

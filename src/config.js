@@ -191,6 +191,7 @@ const Alerts = z
 const ProfileFile = z
   .object({
     name: z.string().default(''),
+    about: z.string().max(500).default(''), // who the reader is, so the chat explains at their level
     timezone: z.string().default('Europe/Madrid'),
     briefing_time: HHMM.default('13:00'),
     alerts: Alerts.default(() => Alerts.parse({})),
@@ -199,11 +200,12 @@ const ProfileFile = z
       .object({
         briefing: z.array(z.string()).min(1),
         write: z.array(z.string()).min(1).optional(), // summaries of the chosen items; defaults to `briefing`
+        chat: z.array(z.string()).min(1).optional(), // answers in the Telegram chat; defaults to `write`
         providers: z.record(z.string(), Provider),
       })
       .strict()
       .superRefine((llm, ctx) => {
-        for (const chain of /** @type {const} */ (['briefing', 'write'])) {
+        for (const chain of /** @type {const} */ (['briefing', 'write', 'chat'])) {
           (llm[chain] ?? []).forEach((name, i) => {
             if (!llm.providers[name]) {
               ctx.addIssue({ code: 'custom', message: `unknown provider "${name}"`, path: [chain, i] });

@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { converse, rememberMessages, storiesFor, parsePreferences, serializePreferences } from '../src/chat.js';
+import { converse, rememberMessages, storiesFor, parsePreferences, serializePreferences, addTurn, MAX_TASKS_PER_MESSAGE } from '../src/chat.js';
 import { getUpdates } from '../src/telegram.js';
 import { systemPrompt } from '../src/pipeline/score.js';
-import { emptyState } from '../src/state.js';
+import { emptyState, prune, CHAT_TURNS } from '../src/state.js';
 import { NOW, profile } from './helpers/fixtures.js';
 
 const chatProfile = { ...profile, llm: { ...profile.llm, briefing: ['primary'] } };
@@ -39,10 +39,13 @@ function fakeModel(intents) {
     if (u.includes('googleapis.com')) {
       const body = JSON.parse(init.body);
       const system = body.messages[0].content;
-      calls.push({ llm: system.includes('Te paso artículos') ? 'research' : 'understand', body });
-      const content = system.includes('Te paso artículos')
-        ? { answer: 'Cuesta 20 euros al mes y llega a Europa en enero, según dos medios.', used: [0, 1] }
-        : { items: intents };
+      const kind = system.includes('Quiere entender') ? 'concept' : system.includes('Te paso artículos') ? 'research' : 'understand';
+      calls.push({ llm: kind, model: body.model, body });
+      const content = kind === 'concept'
+        ? { answer: 'Un modelo de lenguaje es un programa que predice la siguiente palabra.', used: [0] }
+        : kind === 'research'
+          ? { answer: 'Cuesta 20 euros al mes y llega a Europa en enero, según dos medios.', used: [0, 1] }
+          : { items: intents };
       return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(content) } }] }));
     }
     throw new Error(`unexpected ${u}`);
@@ -52,11 +55,11 @@ function fakeModel(intents) {
 
 const readImpl = async (item) => ({ text: `Texto largo del artículo de ${item.publisher ?? 'origen'}. `.repeat(20), from: 'page' });
 
-async function run(messages, intents, { state = told(), preferences = [], failLlm = false } = {}) {
+async function run(messages, intents, { state = told(), preferences = [], failLlm = false, profile: p = chatProfile } = {}) {
   const { fetchImpl, calls } = fakeModel(intents);
   const replies = [];
   const result = await converse({
-    profile: chatProfile,
+    profile: p,
     state,
     preferences,
     now: NOW,
@@ -135,4 +138,79 @@ test('without a model the messages stay in Telegram for the next run', async () 
 test('learned preferences reach the scoring prompt', () => {
   const prompt = systemPrompt(profile, new Set(['ai']), { preferences: ['Quiere más herramientas de IA para programar'] });
   assert.match(prompt, /te ha pedido por el chat[\s\S]*- Quiere más herramientas de IA para programar/);
+});
+
+test('"¿qué es esto?" explains the concept with the story\'s article, without searching', async () => {
+  const profileWithAbout = { ...chatProfile, about: 'Estudia programación.' };
+  const { replies, calls, result } = await run(
+    [incoming('¿qué es un modelo de lenguaje?', { replyTo: 100 })],
+    [{ id: 0, intent: 'concepto', item: 0, term: 'modelo de lenguaje', query: null }],
+    { profile: profileWithAbout },
+  );
+  assert.equal(calls.filter((c) => c.search).length, 0); // known term: no Google News
+  const prompt = calls.find((c) => c.llm === 'concept').body.messages[0].content;
+  assert.match(prompt, /Sobre JP: Estudia programación\./);
+  assert.match(prompt, /Le sale en esta noticia: "Lab lanza Model X"/);
+  assert.match(prompt, /lo general puedes explicarlo con lo que sabes/);
+  assert.match(replies[0].text, /^💡 <b>modelo de lenguaje<\/b>\n\nUn modelo de lenguaje es/);
+  assert.match(replies[0].text, /Fuentes:<\/i> <a href="https:\/\/lab.test\/x">lab.test<\/a>$/);
+  assert.equal(result.log[0].intent, 'concepto');
+});
+
+test('a very new term is searched before explaining; with no story and no search, own knowledge only', async () => {
+  const { calls } = await run(
+    [incoming('no entiendo qué es FooNet')],
+    [{ id: 0, intent: 'concepto', term: 'FooNet', query: 'FooNet', query_en: 'FooNet AI' }],
+  );
+  assert.deepEqual(calls.filter((c) => c.search).map((c) => c.search), ['FooNet when:7d', 'FooNet AI when:7d']);
+
+  const { calls: plain, replies } = await run([incoming('¿qué es una API?')], [{ id: 0, intent: 'concepto', term: 'API' }]);
+  assert.equal(plain.filter((c) => c.search).length, 0);
+  assert.match(plain.find((c) => c.llm === 'concept').body.messages[0].content, /No hay artículos: explícalo con lo que sabes/);
+  assert.doesNotMatch(replies[0].text, /Fuentes/);
+});
+
+test('one message can ask for several things, each answered, at most a few', async () => {
+  const { replies, result } = await run(
+    [incoming('explícamelo y no me avises en 2 horas', { replyTo: 100 })],
+    [
+      { id: 0, intent: 'explicar', item: 0, query: 'Lab Model X' },
+      { id: 0, intent: 'silencio', hours: 2 },
+      ...Array.from({ length: 5 }, () => ({ id: 0, intent: 'estado' })),
+    ],
+  );
+  assert.equal(replies.length, MAX_TASKS_PER_MESSAGE);
+  assert.match(replies[0].text, /💬 <b>Lab lanza Model X/);
+  assert.match(replies[1].text, /sin avisos hasta/);
+  assert.ok(replies.every((r) => r.replyTo === 7));
+  assert.deepEqual(result.log.map((l) => l.intent), ['explicar', 'silencio', 'estado']);
+  assert.equal(result.state.telegram.offset, 51);
+});
+
+test('the chat remembers the conversation and the next run sees it', async () => {
+  const { result } = await run([incoming('hola')], [{ id: 0, intent: 'charla', reply: 'Buenas, <señor> & compañía' }]);
+  assert.deepEqual(result.state.chat.map((t) => [t.role, t.text]), [['user', 'hola'], ['alfred', 'Buenas, <señor> & compañía']]);
+
+  const { calls } = await run([incoming('¿y eso?', { updateId: 52 })], [{ id: 0, intent: 'charla', reply: 'Nada' }], { state: result.state });
+  const prompt = calls.find((c) => c.llm === 'understand').body.messages[0].content;
+  assert.match(prompt, /Conversación reciente[\s\S]*JP: hola\nAlfred: Buenas, <señor> & compañía/);
+});
+
+test('chat memory keeps 48 hours and the last turns, trimmed', () => {
+  let state = emptyState();
+  const old = new Date(NOW.getTime() - 49 * 3_600_000);
+  state = addTurn(state, 'user', 'viejo', old);
+  for (let i = 0; i < CHAT_TURNS + 4; i++) state = addTurn(state, 'user', `m${i}`, NOW);
+  state = addTurn(state, 'alfred', `<b>${'x'.repeat(900)}</b>`, NOW);
+  const kept = prune(state, NOW).chat;
+  assert.equal(kept.length, CHAT_TURNS);
+  assert.ok(!kept.some((t) => t.text === 'viejo'));
+  assert.ok(kept.at(-1).text.length <= 600 && !kept.at(-1).text.includes('<b>'));
+});
+
+test('the chat chain is used for Telegram answers when the profile has one', async () => {
+  const withChat = { ...chatProfile, llm: { ...chatProfile.llm, chat: ['backup'] } };
+  const { calls, result } = await run([incoming('hola')], [{ id: 0, intent: 'charla', reply: 'Hola' }], { profile: withChat });
+  assert.equal(calls.find((c) => c.llm === 'understand'), undefined); // the Gemini model was not asked
+  assert.match(result.errors.join(' '), /backup/);
 });

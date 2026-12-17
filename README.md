@@ -49,10 +49,16 @@ Contéstale a cualquier mensaje de Alfred (o escríbele) y te responde en la sig
 - **"explícamelo"**, **"cuéntame más"** sobre una noticia: la busca en Google Noticias, lee varios artículos y
   te cuenta lo que no te había dicho, con enlaces a las fuentes. Si citas el titular, sabe cuál es.
 - **"¿qué pasó con…?"**: busca y te contesta igual, solo con lo que ha leído.
+- **"¿qué es…?"**, **"no entiendo qué es X"**: te lo explica como un profesor, con lo que sabe el modelo y el
+  artículo de la noticia; solo busca si el término es muy nuevo. Explica al nivel de `about` del perfil.
 - **"más de esto"** / **"menos de esto"**: lo apunta en `state/preferences.json` (repo de datos) y lo tiene en
   cuenta al puntuar. **"preferencias"** las lista y **"olvida la 2"** borra una.
 - **"silencio 2 h"**, **"no me avises hasta mañana"**: pausa los avisos (el noticiero sale igual). **"estado"**:
   cómo va Alfred.
+
+Puedes pedirle varias cosas en un mensaje ("explícame esto y silencio hasta mañana"; hasta 3) y recuerda la
+conversación de las últimas 48 h (10 intercambios, en `state/sent.json` del repo de datos), así que entiende
+"¿y eso?" o "lo de antes". Usa la cadena `llm.chat` del perfil (si no hay, `llm.write`).
 
 Solo escucha al chat de `TELEGRAM_CHAT_ID`: lo que otra persona le escriba al bot se ignora.
 
