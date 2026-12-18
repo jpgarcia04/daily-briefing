@@ -5,7 +5,7 @@
 import { runBriefing } from './briefing.js';
 import { runHourly } from './hourly.js';
 import { poolForBriefing } from './pipeline/pool.js';
-import { recordSent, recordSeen, recordStories, skipSet, trackFailures, longFailing } from './state.js';
+import { recordSent, recordSeen, recordStories, recordLearned, skipSet, trackFailures, longFailing } from './state.js';
 import { shouldSendBriefing, localParts } from './schedule.js';
 import { converse, rememberMessages } from './chat.js';
 
@@ -182,6 +182,7 @@ export async function runOnce({ mode, profile, sources, state: initial, persist,
     preferences: preferenceTexts,
     style,
     alreadySent: skipSet(state),
+    learned: state.learned,
     env,
     fetchImpl,
     sleepImpl,
@@ -197,6 +198,8 @@ export async function runOnce({ mode, profile, sources, state: initial, persist,
       `- Modelo: ${stats.model ?? 'ninguno'} · historias repetidas fusionadas: ${stats.merged}`,
       `- Seleccionadas: ${stats.selected} · mensajes: ${stats.messages}`,
       `- Resúmenes largos: ${stats.summaries.written} de ${stats.summaries.items} (${stats.summaries.models.join(', ') || 'ninguno'}) · repetidas quitadas: ${stats.summaries.dropped} · páginas leídas: ${stats.summaries.pagesRead} · bloqueadas por robots.txt: ${stats.summaries.blocked}`,
+      ...(stats.learn ? [`- Aprende algo hoy: ${stats.learn.category ?? 'no salió'}${stats.learn.model ? ` (${stats.learn.model})` : ''}`] : []),
+      ...(stats.learn?.errors ?? []).map((e) => `- ⚠️ Aprende algo hoy: ${scrubAccount(e)}`),
       ...stats.llmErrors.map((e) => `- ⚠️ IA: ${scrubAccount(e)}`),
       ...stats.failedSources.map((f) => `- ❌ ${label(f)}`),
       '',
@@ -214,7 +217,10 @@ export async function runOnce({ mode, profile, sources, state: initial, persist,
     // what it did not pick is not carried over.
     next = recordStories(recordSeen(recordSent(next, result.sentKeys, now), result.seenKeys, now), result.sentTitles, now);
     next = { ...next, pool: {}, lastBriefing: today };
-    next = rememberMessages(next, ids, result.sentItems, 'briefing', now);
+    next = recordLearned(next, result.fact, now);
+    // The piece goes with the stories, so a reply to it ("cuéntame más") is about it.
+    const learnItem = result.fact ? [{ title: result.fact.headline, topic: 'aprende', url: result.fact.url, summaryEs: result.fact.text, publisher: 'Wikipedia' }] : [];
+    next = rememberMessages(next, ids, [...result.sentItems, ...learnItem], 'briefing', now);
   }
   // With nothing sent, the pool and lastBriefing stay as they were: the next run tries again.
   return { task, state: persist ? next : null, sent, total: result.messages.length, status, log, preferences, preferencesChanged, ...(error ? { error } : {}) };

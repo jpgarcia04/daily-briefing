@@ -45,6 +45,8 @@ import { createHash } from 'node:crypto';
  *   to it can be about one of its stories. Kept MESSAGES_DAYS.
  * @property {{ offset: number | null }} telegram First update id not read yet (getUpdates).
  * @property {string | null} muteUntil ISO time until which no alert is sent (the briefing still is).
+ * @property {import('./pipeline/learn.js').Learned[]} learned "Aprende algo hoy" pieces already sent
+ *   (LEARNED_DAYS), so a subject does not come back.
  * @property {ChatTurn[]} chat The latest chat turns (CHAT_HOURS, at most CHAT_TURNS), so Alfred follows
  *   the conversation.
  */
@@ -72,6 +74,8 @@ export const MESSAGES_DAYS = 7;
 /** Conversation memory: what was said in the last two days, up to ten exchanges. */
 export const CHAT_HOURS = 48;
 export const CHAT_TURNS = 20;
+/** A subject told two years ago can be told again. */
+export const LEARNED_DAYS = 730;
 
 /** @returns {State} */
 export const emptyState = () => ({
@@ -87,6 +91,7 @@ export const emptyState = () => ({
   telegram: { offset: null },
   muteUntil: null,
   chat: [],
+  learned: [],
 });
 
 /** @param {unknown} value */
@@ -123,6 +128,7 @@ export async function loadState(path) {
     telegram: { offset: Number.isFinite(data.telegram?.offset) ? data.telegram.offset : null },
     muteUntil: typeof data.muteUntil === 'string' ? data.muteUntil : null,
     chat: Array.isArray(data.chat) ? data.chat : [],
+    learned: Array.isArray(data.learned) ? data.learned : [],
   };
 }
 
@@ -153,6 +159,7 @@ export function prune(state, now, days = RETENTION_DAYS) {
     ),
     muteUntil: state.muteUntil && new Date(state.muteUntil).getTime() > t ? state.muteUntil : null,
     chat: state.chat.filter((c) => new Date(c.at).getTime() >= t - CHAT_HOURS * 3_600_000).slice(-CHAT_TURNS),
+    learned: state.learned.filter((l) => new Date(l.at).getTime() >= t - LEARNED_DAYS * 86_400_000),
   };
 }
 
@@ -272,9 +279,21 @@ export async function saveState(path, state) {
     telegram: state.telegram,
     muteUntil: state.muteUntil,
     chat: state.chat,
+    learned: state.learned,
   };
   await mkdir(dirname(path), { recursive: true }); // a new data repo has no state/ yet
   // Write and rename: a run that dies halfway never leaves a broken state behind.
   await writeFile(`${path}.tmp`, `${JSON.stringify(out, null, 2)}\n`);
   await rename(`${path}.tmp`, path);
+}
+
+/**
+ * @param {State} state
+ * @param {import('./pipeline/learn.js').Fact | null} fact
+ * @param {Date} now
+ * @returns {State}
+ */
+export function recordLearned(state, fact, now) {
+  if (!fact) return state;
+  return { ...state, learned: [...state.learned, { title: fact.article, category: fact.category, at: now.toISOString() }] };
 }

@@ -6,6 +6,8 @@
 import { appendFile } from 'node:fs/promises';
 import { loadSources } from '../src/config.js';
 import { collectAll } from '../src/collect.js';
+import { checkLearnSources } from '../src/pipeline/learn.js';
+import { parseProfile } from '../src/config.js';
 
 const path = process.argv[2] ?? 'config/sources.example.yaml';
 
@@ -55,6 +57,19 @@ for (const r of results) {
 }
 if (process.env.GITHUB_STEP_SUMMARY) {
   await appendFile(process.env.GITHUB_STEP_SUMMARY, markdown);
+}
+
+// "Aprende algo hoy": the default Wikipedia categories (counts only).
+try {
+  const { learn } = parseProfile('topics: { x: { label: x, max_items: 1, threshold: 1, interest: x } }\nlearn: {}\nllm: { briefing: [a], providers: { a: { api: gemini, model: m } } }');
+  if (learn) {
+    const rows = await checkLearnSources(learn);
+    const text = ['', '## Aprende algo hoy (Wikipedia)', '', ...rows.map((r) => `- ${r.category}: ${r.members} artículos en la primera página, ${r.usable} de ${Math.min(r.members, 6)} con texto suficiente`), ''].join('\n');
+    console.log(text);
+    if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, text);
+  }
+} catch (error) {
+  console.log(`::warning title=Wikipedia::${error instanceof Error ? error.message : String(error)}`);
 }
 
 // Red only when nothing works at all (network or config problem), not for a single dead feed.
