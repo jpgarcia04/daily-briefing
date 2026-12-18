@@ -15,22 +15,29 @@ import { fetchText } from '../http.js';
 /** Subjects the model sorts each piece into, so it can vary them day to day. */
 export const CATEGORIES = [
   'ciencia',
-  'historia',
   'tecnología',
   'espacio',
   'naturaleza',
+  'animales',
   'cuerpo humano',
+  'mente',
+  'matemáticas',
+  'ingeniería',
+  'materiales',
+  'comida',
+  'economía',
+  'lenguaje',
   'arte y cultura',
   'geografía',
-  'economía',
-  'sociedad',
-  'lenguaje',
-  'deporte',
   'otros',
 ];
 
 /** Candidates the model chooses from. */
-export const CANDIDATES = 6;
+export const CANDIDATES = 8;
+/** Articles looked at per round, before the skip filter (the API gives at most 20 intros at once). */
+export const SAMPLE = 20;
+/** A model that finds nothing that fits gets fresh candidates, this many times in all. */
+export const ROUNDS = 3;
 /** Intro text sent per candidate: enough to explain it, cheap in tokens. */
 export const TEXT_PER_CANDIDATE = 1500;
 /** Intros shorter than this are stubs: not enough to learn anything. */
@@ -135,7 +142,7 @@ export async function checkLearnSources(config, ctx = {}) {
   const out = [];
   for (const category of config.categories) {
     const titles = await categoryTitles({ ...config, categories: [category] }, { ...ctx, random: () => 0 });
-    const usable = await intros(titles.slice(0, CANDIDATES), config, ctx);
+    const usable = await intros(titles.slice(0, SAMPLE), config, ctx);
     out.push({ category, members: titles.length, usable: usable.length });
   }
   return out;
@@ -153,7 +160,8 @@ async function randomTitles(config, { fetchImpl }) {
 }
 
 /**
- * Plain intros of the given articles, in one request. Stubs are left out.
+ * Plain intros of the given articles, in one request. Stubs are left out, and so is any article
+ * whose title, categories or short description match `skip` (biographies have "Nacidos en 1820").
  * @param {string[]} titles
  * @param {LearnConfig} config
  * @param {{ fetchImpl?: typeof fetch }} ctx
@@ -164,7 +172,9 @@ async function intros(titles, config, { fetchImpl }) {
   const data = await api(
     config.lang,
     {
-      prop: 'extracts|info|description',
+      prop: 'extracts|info|description|categories',
+      cllimit: 'max',
+      clshow: '!hidden',
       exintro: '1',
       explaintext: '1',
       exlimit: String(titles.length),
@@ -174,8 +184,14 @@ async function intros(titles, config, { fetchImpl }) {
     },
     fetchImpl,
   );
+  const skip = config.skip.map(fold);
+  /** @param {any} p */
+  const skipped = (p) => {
+    const labels = [String(p.title), ...(p.categories ?? []).map((/** @type {any} */ c) => String(c.title)), String(p.description ?? '')].map(fold);
+    return labels.some((label) => skip.some((word) => label.includes(word)));
+  };
   return (data?.query?.pages ?? [])
-    .filter((/** @type {any} */ p) => !p.missing && typeof p.extract === 'string')
+    .filter((/** @type {any} */ p) => !p.missing && typeof p.extract === 'string' && !skipped(p))
     .map((/** @type {any} */ p) => ({
       title: String(p.title),
       url: String(p.fullurl || `https://${config.lang}.wikipedia.org/wiki/${encodeURIComponent(String(p.title).replace(/ /g, '_'))}`),
@@ -184,6 +200,9 @@ async function intros(titles, config, { fetchImpl }) {
     }))
     .filter((/** @type {Article} */ a) => a.text.length >= MIN_TEXT);
 }
+
+/** Lowercase without accents, for matching. @param {string} text */
+const fold = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
 /**
  * A few articles not told before, to choose from.
@@ -195,7 +214,7 @@ async function intros(titles, config, { fetchImpl }) {
 export async function findCandidates(config, told, ctx) {
   const fresh = (/** @type {string[]} */ titles) => titles.filter((t) => !told.has(t));
   let titles = fresh(await categoryTitles(config, ctx));
-  let articles = await intros(sample(titles, CANDIDATES, ctx.random), config, ctx);
+  let articles = (await intros(sample(titles, SAMPLE, ctx.random), config, ctx)).slice(0, CANDIDATES);
   if (articles.length === 0) {
     // Random articles are mostly stubs (villages, species): ask for more, keep the long ones.
     titles = fresh(await randomTitles(config, ctx));
@@ -214,8 +233,11 @@ export function learnSystemPrompt(profile, config, { recent, preferences }) {
   const who = profile.name || 'el usuario';
   return `Eres Alfred, el mayordomo que cada día le escribe a ${who} su noticiero. Al final añades "Aprende algo hoy": un par de minutos para descubrir un tema nuevo, contado por encima, que le pueda despertar la curiosidad. Si le interesa, ya te preguntará más.
 ${profile.about ? `\nSobre ${who}: ${profile.about.trim()}\n` : ''}
+Lo que busca ${who}: ${config.focus.trim()}
+
 Recibes unos artículos de Wikipedia. Primero elige UNO:
-- El que tenga algo más sorprendente o curioso que contar a alguien que no sabe nada del tema.
+- Que encaje con lo que busca. Si ninguno encaja, no fuerces: responde solo {"id":-1} y te mando otros.
+- De los que encajan, el que tenga algo más sorprendente o curioso que contar a alguien que no sabe nada del tema.
 - Varía: en los últimos días ya salieron temas de ${recent.length > 0 ? recent.join(', ') : '(nada aún)'}. Prefiere una categoría distinta si hay alguna buena.
 ${config.avoid.length > 0 ? `- Nunca temas de: ${config.avoid.join(', ')}.\n` : ''}${preferences.length > 0 ? `- Lo que ${who} ha dicho de sus gustos (úsalo solo si viene al caso): ${preferences.join(' / ')}\n` : ''}
 Después escribe, en español de España:
@@ -235,12 +257,10 @@ export function learnUserPrompt(articles) {
   ].join('\n');
 }
 
-const Reply = z.object({
-  id: z.coerce.number().int(),
-  headline: z.string().trim().min(1).max(200),
-  text: z.string().trim().min(40).max(1500),
-  category: z.string().trim().max(40).default('otros'),
-});
+const Reply = z.union([
+  z.object({ id: z.coerce.number().int().min(0), headline: z.string().trim().min(1).max(200), text: z.string().trim().min(40).max(1500), category: z.string().trim().max(40).default('otros') }),
+  z.object({ id: z.literal(-1).or(z.literal('-1')) }), // none fits
+]);
 
 /**
  * @typedef {object} LearnResult
@@ -267,38 +287,49 @@ export async function dailyFact({ profile, history = [], preferences = [], ctx =
   const config = profile.learn;
   if (!config?.enabled) return result;
 
-  /** @type {Article[]} */
-  let articles;
-  try {
-    articles = await findCandidates(config, new Set(history.map((h) => h.title)), { fetchImpl: llmCtx.fetchImpl, random });
-  } catch (error) {
-    result.errors.push(`Wikipedia: ${errorMessage(error)}`);
-    return result;
-  }
-  if (articles.length === 0) {
-    result.errors.push('Wikipedia: ningún artículo nuevo con texto suficiente');
-    return result;
-  }
-
+  const told = new Set(history.map((h) => h.title));
   const recent = [...new Set(history.slice(-RECENT_CATEGORIES).map((h) => h.category))];
-  const messages = /** @type {import('../llm/client.js').ChatMessage[]} */ ([
-    { role: 'system', content: learnSystemPrompt(profile, config, { recent, preferences }) },
-    { role: 'user', content: learnUserPrompt(articles) },
-  ]);
+  const system = learnSystemPrompt(profile, config, { recent, preferences });
   const chain = profile.llm.chat ?? profile.llm.write ?? profile.llm.briefing;
-  for (const name of chain) {
-    const provider = profile.llm.providers[name];
+
+  for (let round = 0; round < ROUNDS; round++) {
+    /** @type {Article[]} */
+    let articles;
     try {
-      const { data } = await chatJson(provider, messages, llmCtx);
-      const reply = Reply.parse(data);
-      const article = articles[reply.id] ?? articles[0];
-      const category = CATEGORIES.includes(reply.category.toLowerCase()) ? reply.category.toLowerCase() : 'otros';
-      result.fact = { article: article.title, headline: reply.headline, text: reply.text, category, url: article.url };
-      result.model = name;
-      return result;
+      articles = await findCandidates(config, told, { fetchImpl: llmCtx.fetchImpl, random });
     } catch (error) {
-      result.errors.push(`${name} (${provider.model}): ${errorMessage(error)}`);
+      result.errors.push(`Wikipedia: ${errorMessage(error)}`);
+      return result;
     }
+    if (articles.length === 0) {
+      if (round === 0) result.errors.push('Wikipedia: ningún artículo nuevo con texto suficiente');
+      return result;
+    }
+    for (const a of articles) told.add(a.title); // a next round gets others
+    const messages = /** @type {import('../llm/client.js').ChatMessage[]} */ ([
+      { role: 'system', content: system },
+      { role: 'user', content: learnUserPrompt(articles) },
+    ]);
+    let answered = false;
+    for (const name of chain) {
+      const provider = profile.llm.providers[name];
+      try {
+        const { data } = await chatJson(provider, messages, llmCtx);
+        const reply = Reply.parse(data);
+        answered = true;
+        if (!('headline' in reply)) break; // none fits: next round
+        const article = articles[reply.id];
+        if (!article) throw new Error(`id ${reply.id} fuera de la lista`);
+        const category = CATEGORIES.includes(reply.category.toLowerCase()) ? reply.category.toLowerCase() : 'otros';
+        result.fact = { article: article.title, headline: reply.headline, text: reply.text, category, url: article.url };
+        result.model = name;
+        return result;
+      } catch (error) {
+        result.errors.push(`${name} (${provider.model}): ${errorMessage(error)}`);
+      }
+    }
+    if (!answered) return result; // every model failed: another round would too
   }
+  result.errors.push(`ningún candidato encajó en ${ROUNDS} rondas`);
   return result;
 }

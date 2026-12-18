@@ -41,8 +41,8 @@ ya te mandó.
 
 Al final, si lo activas, va **🧠 Aprende algo hoy**: un tema al azar contado por encima en unas 90 palabras,
 para descubrir algo nuevo cada día. El tema sale de un artículo de Wikipedia (destacados y buenos), no de la
-memoria del modelo, que tiende a repetir los mismos datos curiosos y a veces se los inventa: la IA elige uno
-entre varios candidatos, cambiando de categoría respecto a los últimos días, y lo explica a tu nivel. Nunca
+memoria del modelo, que tiende a repetir los mismos datos curiosos y a veces se los inventa: se descartan biografías e historia, la IA elige uno
+entre varios candidatos (si ninguno encaja, pide otros), cambiando de categoría respecto a los últimos días, y lo explica a tu nivel. Nunca
 repite un artículo y lleva el enlace. Si le contestas, te cuenta más.
 
 Si la IA falla a esa hora, el noticiero sale igual con lo que ya se puntuó durante el día; si no hay nada,
@@ -225,6 +225,8 @@ Los avisos de cada hora se ajustan en `alerts`:
 | `categories` | categorías de Wikipedia de donde se eligen | `Wikipedia:Artículos destacados`, `Wikipedia:Artículos buenos` |
 | `words` | largo de la explicación, en palabras | 90 |
 | `avoid` | temas que no quieres nunca, en palabras normales (p. ej. `política`) | `[]` |
+| `focus` | qué tipo de tema buscas, en una frase para la IA | conceptos, fenómenos, inventos, seres vivos o cómo funcionan las cosas; nada de historia ni biografías |
+| `skip` | artículos que se descartan antes de la IA si su título, sus categorías de Wikipedia o su descripción contienen alguna de estas palabras | biografías (`Nacidos en`, `Fallecidos en`), batallas, guerras, dinastías, gobernantes, `Historia de`... |
 
 Usa la cadena de modelos `chat` (o `write` si no hay). Lo que le dices de tus gustos en el chat también le llega.
 
