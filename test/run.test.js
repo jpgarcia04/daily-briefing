@@ -212,3 +212,31 @@ test('chat adjustments go to the writing instructions, not to what is chosen', a
   assert.match(scoring, /Ajustes de redacción[^\n]*\n- Titulares sin emojis\n/);
   assert.doesNotMatch(scoring.split('Ajustes de redacción')[0], /sin emojis/);
 });
+
+test('briefing with "Aprende algo hoy": the piece is sent, remembered for replies and not repeated', async () => {
+  const learnProfile = { ...runProfile, learn: { enabled: true, lang: 'es', categories: ['Wikipedia:Artículos buenos'], words: 90, avoid: [] } };
+  const wikiFetch = async (url, init) => {
+    const u = new URL(String(url));
+    if (u.hostname === 'es.wikipedia.org') {
+      if (u.searchParams.get('list')) return Response.json({ query: { categorymembers: [{ ns: 0, title: 'Pulpo' }] } });
+      return Response.json({ query: { pages: [{ title: 'Pulpo', extract: 'El pulpo es un molusco. '.repeat(40), fullurl: 'https://es.wikipedia.org/wiki/Pulpo' }] } });
+    }
+    if (String(url).includes('googleapis.com') && JSON.parse(init.body).messages[0].content.includes('Aprende algo hoy')) {
+      const reply = { id: 0, headline: 'Tres corazones', text: 'El pulpo tiene tres corazones y la sangre azul por la hemocianina.', category: 'naturaleza' };
+      return Response.json({ choices: [{ message: { content: JSON.stringify(reply) } }] });
+    }
+    return fetchImpl(url, init);
+  };
+  const sent = [];
+  let id = 100;
+  const result = await runOnce({ ...base, profile: learnProfile, fetchImpl: wikiFetch, mode: 'daily', state: warm(), send: async (text) => (sent.push(text), { messageId: ++id }) });
+  assert.match(sent.at(-1), /Aprende algo hoy/);
+  assert.deepEqual(result.state.learned.map((l) => [l.title, l.category]), [['Pulpo', 'naturaleza']]);
+  const told = Object.values(result.state.messages).flatMap((m) => m.items);
+  assert.ok(told.some((i) => i.topic === 'aprende' && i.url === 'https://es.wikipedia.org/wiki/Pulpo'));
+
+  // Next day the only article was already told: no piece, and the briefing still goes out.
+  const again = await runOnce({ ...base, profile: learnProfile, fetchImpl: wikiFetch, mode: 'daily', state: { ...warm(), learned: result.state.learned }, send: async (text) => (sent.push(text), { messageId: ++id }) });
+  assert.doesNotMatch(sent.at(-1), /Aprende algo hoy/);
+  assert.equal(again.state.learned.length, 1);
+});

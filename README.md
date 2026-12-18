@@ -39,6 +39,12 @@ tema, **escribe los resúmenes** con el texto completo del artículo cuando lo h
 `robots.txt` lo permite), quita las historias repetidas y lo manda con una plantilla fija. Nunca repite lo que
 ya te mandó.
 
+Al final, si lo activas, va **🧠 Aprende algo hoy**: un tema al azar contado por encima en unas 90 palabras,
+para descubrir algo nuevo cada día. El tema sale de un artículo de Wikipedia (destacados y buenos), no de la
+memoria del modelo, que tiende a repetir los mismos datos curiosos y a veces se los inventa: la IA elige uno
+entre varios candidatos, cambiando de categoría respecto a los últimos días, y lo explica a tu nivel. Nunca
+repite un artículo y lleva el enlace. Si le contestas, te cuenta más.
+
 Si la IA falla a esa hora, el noticiero sale igual con lo que ya se puntuó durante el día; si no hay nada,
 ordenado solo por señales objetivas, y lo avisa.
 
@@ -209,6 +215,18 @@ Los avisos de cada hora se ajustan en `alerts`:
 | `quiet_hours` | horas sin avisos, `[desde, hasta]` | `["23:00", "09:00"]` |
 | `max_per_day` | límite de seguridad de mensajes al día | 10 |
 | `loud_tags`, `loud_min_score` | con una de esas etiquetas y esa nota, el aviso suena | driver, bios, problema, fichaje, lesion, lanzamiento; 9 |
+
+"Aprende algo hoy" se activa con un bloque `learn` (sin él, no sale):
+
+| Campo | Qué hace | Por defecto |
+|---|---|---|
+| `enabled` | sacar la sección | `true` |
+| `lang` | edición de Wikipedia de donde salen los temas | `es` |
+| `categories` | categorías de Wikipedia de donde se eligen | `Wikipedia:Artículos destacados`, `Wikipedia:Artículos buenos` |
+| `words` | largo de la explicación, en palabras | 90 |
+| `avoid` | temas que no quieres nunca, en palabras normales (p. ej. `política`) | `[]` |
+
+Usa la cadena de modelos `chat` (o `write` si no hay). Lo que le dices de tus gustos en el chat también le llega.
 
 En `llm` se elige el orden de los modelos (`briefing` para puntuar y `write` para resumir). Si uno falla,
 se prueba el siguiente.

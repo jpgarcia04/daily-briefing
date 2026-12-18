@@ -100,6 +100,7 @@ function detailLine(item, detail) {
  * @property {string} [name]
  * @property {string[]} [failedSources] Source ids that failed today.
  * @property {string | null} [noAiReason] Set when no AI provider worked.
+ * @property {import('./learn.js').Fact | null} [fact] "Aprende algo hoy", at the end.
  */
 
 /**
@@ -110,7 +111,7 @@ function detailLine(item, detail) {
  * @param {ComposeOptions} options
  * @returns {string[]}
  */
-export function composeBriefing(sections, { now, timeZone, name, failedSources = [], noAiReason = null }) {
+export function composeBriefing(sections, { now, timeZone, name, failedSources = [], noAiReason = null, fact = null }) {
   /** @type {string[]} Paragraphs separated by a blank line; entries inside a section by a newline. */
   const parts = [header(now, timeZone, name ?? '')];
 
@@ -123,11 +124,25 @@ export function composeBriefing(sections, { now, timeZone, name, failedSources =
   for (const section of sections) {
     parts.push(sectionBlocks(section).join('\n'));
   }
+  if (fact) parts.push(learnBlock(fact));
   if (failedSources.length > 0) {
     parts.push(`⚠️ <b>Fuentes con problemas:</b> ${escapeHtml(failedSources.join(', '))}`);
   }
 
   return splitMessages(parts);
+}
+
+/**
+ * The "Aprende algo hoy" piece. Its link lets a reply to the message be about it.
+ * @param {import('./learn.js').Fact} fact
+ */
+export function learnBlock(fact) {
+  return [
+    `🧠 <b>Aprende algo hoy</b> · <i>${plain(fact.category)}</i>`,
+    `<b>${plain(fact.headline)}</b>`,
+    plain(fact.text),
+    `<a href="${escapeAttr(fact.url)}">Más en Wikipedia</a> · contéstame y te cuento más`,
+  ].join('\n');
 }
 
 /**

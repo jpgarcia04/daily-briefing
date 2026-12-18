@@ -188,6 +188,19 @@ const Alerts = z
   })
   .strict();
 
+// "Aprende algo hoy": a short piece about a random subject at the end of the briefing.
+const Learn = z
+  .object({
+    enabled: z.boolean().default(true),
+    lang: z.string().regex(/^[a-z]{2,3}$/).default('es'), // Wikipedia edition the subjects come from
+    // Where the subjects come from: Wikipedia categories (featured and good articles of the Spanish
+    // edition by default; the "Category:" prefix is optional). Random articles if they give nothing.
+    categories: z.array(z.string().min(1)).default(['Wikipedia:Artículos destacados', 'Wikipedia:Artículos buenos']),
+    words: z.number().int().min(30).max(200).default(90), // length of the explanation
+    avoid: z.array(z.string().min(1)).default([]), // subjects never to pick, in plain words
+  })
+  .strict();
+
 const ProfileFile = z
   .object({
     name: z.string().default(''),
@@ -195,6 +208,7 @@ const ProfileFile = z
     timezone: z.string().default('Europe/Madrid'),
     briefing_time: HHMM.default('13:00'),
     alerts: Alerts.default(() => Alerts.parse({})),
+    learn: Learn.optional(), // off unless present
     topics: z.record(z.string(), Topic).refine((t) => Object.keys(t).length > 0, 'at least one topic'),
     llm: z
       .object({
@@ -220,6 +234,7 @@ const ProfileFile = z
 /** @typedef {z.infer<typeof Topic>} TopicConfig */
 /** @typedef {z.infer<typeof Provider>} ProviderConfig */
 /** @typedef {z.infer<typeof Alerts>} AlertsConfig */
+/** @typedef {z.infer<typeof Learn>} LearnConfig */
 
 /**
  * @param {z.ZodError} error

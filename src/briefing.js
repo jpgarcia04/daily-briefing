@@ -7,6 +7,7 @@ import { writeSummaries } from './pipeline/write.js';
 import { composeBriefing } from './pipeline/compose.js';
 import { splitKnown, keysOf } from './pipeline/known.js';
 import { scoreLog } from './scorelog.js';
+import { dailyFact } from './pipeline/learn.js';
 
 /** @typedef {import('./config.js').Profile} Profile */
 
@@ -33,6 +34,8 @@ export const isTemporary = (error) => /\bHTTP (429|503)\b/.test(error ?? '');
  *   Second pass: summaries rewritten from the full text of the chosen items.
  * @property {number} messages
  * @property {number} repeats Candidates that repeat a known story: not sent to the AI.
+ * @property {{ category: string | null, model: string | null, errors: string[] } | null} learn
+ *   "Aprende algo hoy" (null when it is off).
  */
 
 /**
@@ -51,10 +54,12 @@ export const isTemporary = (error) => /\bHTTP (429|503)\b/.test(error ?? '');
  * @param {string[]} [params.style] How to write (asked in the chat), for headlines and summaries.
  * @param {string[]} [params.longFailing] Sources failing for a long time, even with errors that
  *   usually pass by themselves (429/503): they are named in the message.
+ * @param {import('./pipeline/learn.js').Learned[]} [params.learned] "Aprende algo hoy" subjects already sent.
+ * @param {() => number} [params.random]
  * @param {(ms: number) => Promise<void>} [params.sleepImpl]
- * @returns {Promise<{ messages: string[], stats: BriefingStats, sentKeys: string[], sentTitles: Array<{ title: string, topic: string, original: string }>, seenKeys: string[], log: object[], sentItems: Scored[] }>}
+ * @returns {Promise<{ messages: string[], stats: BriefingStats, sentKeys: string[], sentTitles: Array<{ title: string, topic: string, original: string }>, seenKeys: string[], log: object[], sentItems: Scored[], fact: import('./pipeline/learn.js').Fact | null }>}
  */
-export async function runBriefing({ profile, sources, env = process.env, fetchImpl, now = new Date(), alreadySent, pool = [], known = [], longFailing = [], preferences = [], style = [], sleepImpl }) {
+export async function runBriefing({ profile, sources, env = process.env, fetchImpl, now = new Date(), alreadySent, pool = [], known = [], longFailing = [], preferences = [], style = [], learned = [], random, sleepImpl }) {
   const results = await collectAll(sources, { env, fetchImpl });
   const failed = results.filter((r) => r.status === 'fail');
   const items = results.flatMap((r) => r.items);
@@ -86,6 +91,8 @@ export async function runBriefing({ profile, sources, env = process.env, fetchIm
   const written = aiUsed
     ? await writeSummaries(chosen, profile, profile.llm.write ?? profile.llm.briefing, { env, fetchImpl, sleepImpl, style })
     : { items: 0, written: 0, dropped: 0, pagesRead: 0, blocked: 0, models: [], errors: [] };
+  // Independent of the news: it runs even when no model could score them.
+  const learn = await dailyFact({ profile, history: learned, preferences, ctx: { env, fetchImpl, sleepImpl, random } });
   // A section can lose every item to a repeated story told in another section.
   const sections = chosen.filter((s) => s.items.length > 0 || s.matches.length > 0);
 
@@ -100,6 +107,7 @@ export async function runBriefing({ profile, sources, env = process.env, fetchIm
       .filter((r) => !isTemporary(r.error) || longFailing.includes(r.source.id))
       .map((r) => r.source.id),
     noAiReason,
+    fact: learn.fact,
   });
 
   const sentItems = new Set(sections.flatMap((s) => s.items));
@@ -109,18 +117,24 @@ export async function runBriefing({ profile, sources, env = process.env, fetchIm
   ]);
   return {
     messages,
+    fact: learn.fact,
     sentKeys: selected,
     sentItems: [...sentItems],
     // What the AI read now, so the hourly checks after the briefing do not read it again.
     seenKeys: [...scored.scoredKeys, ...repeats.flatMap(({ candidate }) => keysOf(candidate))],
     sentTitles: sections.flatMap((s) => s.items.map((i) => ({ title: i.titleEs || i.title, topic: i.topic, original: i.title }))),
-    log: scoreLog({
-      run: 'briefing',
-      now,
-      model: scored.model,
-      items: [...pool, ...scored.items],
-      outcome: (i) => (sentItems.has(i) ? 'noticiero' : 'descartada'),
-    }),
+    log: [
+      ...scoreLog({
+        run: 'briefing',
+        now,
+        model: scored.model,
+        items: [...pool, ...scored.items],
+        outcome: (i) => (sentItems.has(i) ? 'noticiero' : 'descartada'),
+      }),
+      ...(profile.learn?.enabled
+        ? [{ at: now.toISOString(), run: 'briefing', type: 'learn', article: learn.fact?.article ?? null, category: learn.fact?.category ?? null, model: learn.model, errors: learn.errors }]
+        : []),
+    ],
     stats: {
       sources: results.length,
       failedSources: failed.map((r) => `${r.source.id} (${r.error})`),
@@ -143,6 +157,7 @@ export async function runBriefing({ profile, sources, env = process.env, fetchIm
         models: written.models,
       },
       messages: messages.length,
+      learn: profile.learn?.enabled ? { category: learn.fact?.category ?? null, model: learn.model, errors: learn.errors } : null,
     },
   };
 }

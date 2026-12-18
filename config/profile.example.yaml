@@ -14,6 +14,10 @@ alerts:                       # hourly check: what is worth seeing now goes out 
   loud_tags: [driver, bios, problema, fichaje, lesion, lanzamiento]
   loud_min_score: 9           # with one of those tags: notification with sound
 
+learn:                        # "Aprende algo hoy" at the end of the briefing (leave out to turn it off)
+  words: 90                   # length of the explanation
+  avoid: []                   # subjects never to pick, e.g. [política, fútbol]
+
 topics:                       # order here = order of sections in the message
   football:
     label: Fútbol
