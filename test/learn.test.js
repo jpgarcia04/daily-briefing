@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseProfile } from '../src/config.js';
-import { dailyFact, learnSystemPrompt, sample, CANDIDATES } from '../src/pipeline/learn.js';
+import { dailyFact, learnSystemPrompt, sample, CANDIDATES, ROUNDS } from '../src/pipeline/learn.js';
 import { composeBriefing } from '../src/pipeline/compose.js';
 import { emptyState, prune, recordLearned } from '../src/state.js';
 import { rememberMessages } from '../src/chat.js';
@@ -23,7 +23,7 @@ const profile = parseProfile(`${base}learn: { avoid: [política] }\n`);
 const long = (t) => `${t}. ${'Texto largo y curioso del artículo. '.repeat(30)}`;
 
 /** Fake Wikipedia API + LLM. `members` per request of categorymembers, `random` titles, `extracts` by title. */
-function fakeWorld({ members = [['Pulpo', 'Imperio inca', 'Ya contado']], randomTitles = [], extracts = {}, llm }) {
+function fakeWorld({ members = [['Pulpo', 'Imperio inca', 'Ya contado']], randomTitles = [], extracts = {}, meta = {}, llm }) {
   const calls = { wiki: [], llm: [] };
   let memberCall = 0;
   const impl = async (url, init) => {
@@ -37,7 +37,7 @@ function fakeWorld({ members = [['Pulpo', 'Imperio inca', 'Ya contado']], random
       }
       if (p.get('list') === 'random') return Response.json({ query: { random: randomTitles.map((title) => ({ ns: 0, title })) } });
       const pages = p.get('titles').split('|').map((title) => (title in extracts || !Object.keys(extracts).length
-        ? { title, extract: extracts[title] ?? long(title), fullurl: `https://es.wikipedia.org/wiki/${encodeURIComponent(title)}` }
+        ? { title, extract: extracts[title] ?? long(title), fullurl: `https://es.wikipedia.org/wiki/${encodeURIComponent(title)}`, ...meta[title] }
         : { title, missing: true }));
       return Response.json({ query: { pages } });
     }
@@ -126,4 +126,30 @@ test('subjects told are remembered for two years', () => {
   assert.equal(prune(state, new Date('2025-06-01T00:00:00Z')).learned.length, 1);
   assert.equal(prune(state, new Date('2026-06-01T00:00:00Z')).learned.length, 0);
   assert.equal(recordLearned(state, null, NOW), state);
+});
+
+test('biographies and history are left out before the model sees them', async () => {
+  const meta = {
+    Vitelio: { categories: [{ title: 'Categoría:Nacidos en el siglo I' }], description: 'emperador romano' },
+    'Batalla de Lepanto': { categories: [{ title: 'Categoría:Batallas de España' }] },
+    Fotosíntesis: { categories: [{ title: 'Categoría:Fisiología vegetal' }] },
+  };
+  const { impl, calls } = fakeWorld({ members: [Object.keys(meta)], meta, llm: (body) => ({ ...goodReply(), id: 0 }) });
+  const { fact } = await dailyFact({ profile, ctx: { env, fetchImpl: impl } });
+  assert.equal(fact.article, 'Fotosíntesis');
+  assert.equal(calls.wiki[1].searchParams.get('prop'), 'extracts|info|description|categories');
+  assert.match(calls.llm[0].messages[0].content, /Nada de historia/);
+});
+
+test('when nothing fits the model asks for others, with fresh candidates, a few times at most', async () => {
+  const pages = [['Uno'], ['Dos'], ['Tres'], ['Cuatro']];
+  const world = fakeWorld({ members: pages, llm: (_, n) => (n === 2 ? goodReply() : { id: -1 }) });
+  const second = await dailyFact({ profile, ctx: { env, fetchImpl: world.impl } });
+  assert.equal(second.fact.article, 'Dos');
+
+  const never = fakeWorld({ members: pages, llm: () => ({ id: -1 }) });
+  const none = await dailyFact({ profile, ctx: { env, fetchImpl: never.impl } });
+  assert.equal(none.fact, null);
+  assert.equal(never.calls.llm.length, ROUNDS);
+  assert.match(none.errors.at(-1), /ningún candidato encajó/);
 });

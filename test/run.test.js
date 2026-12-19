@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runOnce } from '../src/run.js';
-import { parseSources } from '../src/config.js';
+import { parseSources, parseProfile } from '../src/config.js';
 import { emptyState, hashKey, trackFailures, longFailing } from '../src/state.js';
 import { NOW, profile } from './helpers/fixtures.js';
 
@@ -214,7 +214,7 @@ test('chat adjustments go to the writing instructions, not to what is chosen', a
 });
 
 test('briefing with "Aprende algo hoy": the piece is sent, remembered for replies and not repeated', async () => {
-  const learnProfile = { ...runProfile, learn: { enabled: true, lang: 'es', categories: ['Wikipedia:Artículos buenos'], words: 90, avoid: [] } };
+  const learnProfile = { ...runProfile, learn: parseProfile(`topics: { x: { label: x, max_items: 1, threshold: 1, interest: x } }\nlearn: { categories: ['Wikipedia:Artículos buenos'] }\nllm: { briefing: [a], providers: { a: { api: gemini, model: m } } }`).learn };
   const wikiFetch = async (url, init) => {
     const u = new URL(String(url));
     if (u.hostname === 'es.wikipedia.org') {

@@ -198,6 +198,18 @@ const Learn = z
     categories: z.array(z.string().min(1)).default(['Wikipedia:Artículos destacados', 'Wikipedia:Artículos buenos']),
     words: z.number().int().min(30).max(200).default(90), // length of the explanation
     avoid: z.array(z.string().min(1)).default([]), // subjects never to pick, in plain words
+    // What kind of subject to pick, told to the model in plain words.
+    focus: z
+      .string()
+      .min(1)
+      .default(
+        'Aprender algo nuevo: conceptos, fenómenos, inventos, objetos, seres vivos o cómo funcionan las cosas; lo que poca gente sabe y sirve para entender el mundo de hoy. Nada de historia: ni biografías, ni gobernantes, ni guerras, ni acontecimientos del pasado.',
+      ),
+    // Articles left out before the model sees them, by their Wikipedia categories or short description
+    // (part of the name is enough; accents and case ignored). The default drops biographies and history.
+    skip: z
+      .array(z.string().min(1))
+      .default(['Nacidos en', 'Fallecidos en', 'Batallas', 'Guerras', 'Conflictos', 'Asedios', 'Dinastías', 'Emperadores', 'Monarcas', 'Reyes de', 'Papas', 'Políticos', 'Militares', 'Historia de', 'Tratados', 'Elecciones', 'Imperio']),
   })
   .strict();
 
