@@ -30,13 +30,14 @@ Así se ve (ejemplo inventado):
 3. **Puntúa con IA** (una llamada): de 1 a 10 según tu interés en cada tema. Agrupa las que cuentan la misma
    historia y baja la nota de las que repiten algo que ya te contó.
 4. Lo que llega a la nota de aviso (8,5 por defecto; cada tema puede pedir más con `alert_min_score`) y salió hace menos de 3 horas, **te lo manda ya**, con
-   resumen. Lo urgente (un driver, una BIOS, un fichaje cerrado...) suena; lo demás llega en silencio. Entre las
+   resumen. Antes de mandarlo, una pregunta corta a la IA comprueba que no sea la misma historia que ya te contó
+   contada por otro medio o con otro enfoque. Lo urgente (un driver, una BIOS, un fichaje cerrado...) suena; lo demás llega en silencio. Entre las
    23:00 y las 9:00 no manda nada.
 5. Lo demás que podría entrar en el noticiero **lo guarda** en tu repo de datos.
 
 **A las 13:00** (noticiero): junta lo guardado durante el día con lo que acaba de salir, elige lo mejor de cada
 tema, **escribe los resúmenes** con el texto completo del artículo cuando lo hay (del RSS o de la página, si su
-`robots.txt` lo permite), quita las historias repetidas y lo manda con una plantilla fija. Nunca repite lo que
+`robots.txt` lo permite), quita las historias repetidas (también las que ya salieron en un aviso) y lo manda con una plantilla fija. Nunca repite lo que
 ya te mandó.
 
 Al final, si lo activas, va **🧠 Aprende algo hoy**: un tema al azar contado por encima en unas 90 palabras,

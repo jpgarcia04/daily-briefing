@@ -9,6 +9,7 @@ import { isQuiet, localParts } from './schedule.js';
 import { skipSet } from './state.js';
 import { splitKnown, keysOf } from './pipeline/known.js';
 import { scoreLog } from './scorelog.js';
+import { dropRetold } from './pipeline/retold.js';
 
 /** @typedef {import('./config.js').Profile} Profile */
 /** @typedef {import('./config.js').Source} Source */
@@ -32,6 +33,7 @@ import { scoreLog } from './scorelog.js';
  * @property {boolean} loud
  * @property {string} skipped Why nothing was sent, if nothing was.
  * @property {number} repeats Candidates that repeat a known story: not sent to the AI.
+ * @property {number} retold About to be alerted, but the last check found them already told.
  */
 
 /**
@@ -101,6 +103,7 @@ export async function runHourly({ profile, sources, state, preferences = [], sty
       loud: false,
       skipped: '',
       repeats: 0,
+      retold: 0,
     },
   };
   if (candidates.length === 0) {
@@ -175,6 +178,18 @@ export async function runHourly({ profile, sources, state, preferences = [], sty
   else if (sentToday >= alerts.max_per_day) result.stats.skipped = `límite diario (${alerts.max_per_day})`;
   else chosen = worthNow;
 
+  // Last check: another outlet or angle on a story already told (or twice in this alert).
+  /** @type {Set<Scored>} */
+  const retold = new Set();
+  if (chosen.length > 0) {
+    const check = await dropRetold(chosen, state.recent, profile, profile.llm.briefing, { env, fetchImpl, sleepImpl });
+    result.stats.llmErrors.push(...check.errors.map((e) => `repetidas: ${e}`));
+    for (const { item } of check.retold) retold.add(item);
+    result.stats.retold = retold.size;
+    chosen = check.kept;
+    if (chosen.length === 0) result.stats.skipped = 'ya contado';
+  }
+
   if (chosen.length > 0) {
     /** @type {Section[]} */
     const sections = Object.entries(profile.topics)
@@ -195,7 +210,7 @@ export async function runHourly({ profile, sources, state, preferences = [], sty
 
   const alertedKeys = new Set(result.alertedKeys);
   for (const item of scored.items) {
-    if (alertedKeys.has(item.key) || !worthPooling(item, profile) || isExcluded(item, excluders)) continue;
+    if (alertedKeys.has(item.key) || retold.has(item) || !worthPooling(item, profile) || isExcluded(item, excluders)) continue;
     result.pool[item.key] = toPoolEntry(item, now);
   }
   result.stats.pooled = Object.keys(result.pool).length;
@@ -204,7 +219,7 @@ export async function runHourly({ profile, sources, state, preferences = [], sty
     now,
     model: scored.model,
     items: scored.items,
-    outcome: (i) => (alertedKeys.has(i.key) ? 'aviso' : isExcluded(i, excluders) ? 'excluida' : result.pool[i.key] ? 'pool' : 'descartada'),
+    outcome: (i) => (alertedKeys.has(i.key) ? 'aviso' : retold.has(i) ? 'repetida' : isExcluded(i, excluders) ? 'excluida' : result.pool[i.key] ? 'pool' : 'descartada'),
   });
   return result;
 }

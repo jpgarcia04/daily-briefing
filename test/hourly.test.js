@@ -27,7 +27,7 @@ const feed = (items) =>
     .join('')}</channel></rss>`;
 
 /** Lab feed + a fake LLM that scores by title and writes summaries. */
-function world({ items = [['Lab releases Model X', 'https://lab.test/x', 1], ['Lab tweaks its blog', 'https://lab.test/blog', 1], ['Lab paper on ethics', 'https://lab.test/paper', 1]], llmStatus = 200, scores = { 'Model X': 9, ethics: 6 }, tags = { 'Model X': ['lanzamiento'] } } = {}) {
+function world({ items = [['Lab releases Model X', 'https://lab.test/x', 1], ['Lab tweaks its blog', 'https://lab.test/blog', 1], ['Lab paper on ethics', 'https://lab.test/paper', 1]], llmStatus = 200, scores = { 'Model X': 9, ethics: 6 }, tags = { 'Model X': ['lanzamiento'] }, retold = {} } = {}) {
   const calls = [];
   const fetchImpl = async (url, init) => {
     const u = String(url);
@@ -36,6 +36,16 @@ function world({ items = [['Lab releases Model X', 'https://lab.test/x', 1], ['L
       const body = JSON.parse(init.body);
       calls.push(body);
       if (llmStatus !== 200) return new Response('{}', { status: llmStatus });
+      if (body.messages[0].content.includes('verificador de repetidas')) {
+        // retold: headline word -> the told story it retells ("Y1"); the rest are new.
+        const news = body.messages[1].content.split('\n').filter((l) => /^N\d+:/.test(l));
+        const reply = news.map((l) => {
+          const id = l.split(':')[0];
+          const hit = Object.keys(retold).find((k) => l.includes(k));
+          return { id, same_as: hit ? retold[hit] : null };
+        });
+        return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ items: reply }) } }] }));
+      }
       const lines = body.messages[1].content.split('\n').slice(1).map((l) => JSON.parse(l));
       const writing = body.messages[0].content.includes('Eres el redactor');
       const reply = lines.map((l) => {
@@ -118,6 +128,44 @@ test('hourly: stories already told reach the model as context', async () => {
   const { fetchImpl, calls } = world();
   await runHourly({ profile: alertsProfile, sources, state, env, fetchImpl, now: NOW });
   assert.match(calls[0].messages[0].content, /ya se le han contado[\s\S]*- Lab lanza Model W/);
+});
+
+test('hourly: an alert that retells a story already told is stopped and not pooled', async () => {
+  // The real case: the BBC headline does not name the product, so no word match catches it.
+  const told = { title: 'Lab lanza Model X con 100 millones en subvenciones', original: 'Lab launches Model X with $100M grants', at: NOW.toISOString(), topic: 'ai' };
+  const items = [['Lab unveils hundreds of AI Model X discoveries', 'https://bbc.test/x', 1]];
+  const { fetchImpl, calls } = world({ items, retold: { discoveries: 'Y1' } });
+  const result = await runHourly({ profile: alertsProfile, sources, state: warm({ recent: [told] }), env, fetchImpl, now: NOW });
+  assert.equal(result.messages.length, 0);
+  assert.equal(result.stats.retold, 1);
+  assert.equal(result.stats.skipped, 'ya contado');
+  assert.deepEqual(result.pool, {});
+  assert.deepEqual(result.seenKeys, ['https://bbc.test/x']); // read: it does not come back next hour
+  assert.equal(result.log.find((l) => l.title?.includes('discoveries'))?.out, 'repetida', JSON.stringify(result.log));
+  const check = calls.find((c) => c.messages[0].content.includes('verificador'));
+  assert.match(check.messages[1].content, /Y1: Lab lanza Model X con 100 millones en subvenciones \| original: Lab launches Model X/);
+  assert.equal(calls.length, 2); // scoring + the check; no summary written for nothing
+});
+
+test('hourly: a really new story still goes out after the check', async () => {
+  const told = { title: 'Lab lanza Model W', at: NOW.toISOString(), topic: 'ai' };
+  const { fetchImpl } = world();
+  const result = await runHourly({ profile: alertsProfile, sources, state: warm({ recent: [told] }), env, fetchImpl, now: NOW });
+  assert.equal(result.messages.length, 1);
+  assert.equal(result.stats.retold, 0);
+});
+
+test('briefing: a pooled story already told in an alert is left out', async () => {
+  const pooled = (title, url) => ({ ...candidate({ topic: 'ai', title, url }), aiScore: 9, score: 9, titleEs: title, reason: '', summaryEs: 'corto', tags: [] });
+  const pool = [pooled('Lab unveils Model Z discoveries', 'https://bbc.test/z'), pooled('Lab ships Model Q', 'https://lab.test/q')];
+  const known = [{ title: 'Lab lanza Model Z', topic: 'ai' }];
+  const { fetchImpl } = world({ items: [], retold: { 'Model Z': 'Y1' } });
+  const { messages, stats, sentKeys, log } = await runBriefing({ profile: alertsProfile, sources, env, fetchImpl, now: NOW, pool, known });
+  assert.equal(stats.retold, 1);
+  assert.doesNotMatch(messages.join('\n'), /Model Z/);
+  assert.match(messages.join('\n'), /Model Q/);
+  assert.deepEqual(sentKeys, ['https://lab.test/q']);
+  assert.equal(log.find((l) => l.title?.includes('Model Z'))?.out, 'repetida');
 });
 
 test('pool entries survive the JSON round trip and age out per topic', () => {
