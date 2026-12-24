@@ -143,6 +143,7 @@ const Topic = z
     label: z.string().min(1),
     emoji: z.string().default('•'),
     max_items: z.number().int().positive(),
+    max_per_source: z.number().int().positive().optional(), // so one busy source does not fill the section
     threshold: z.number().min(1).max(10),
     interest: z.string().min(1),
     max_age_hours: z.number().positive().default(26),
