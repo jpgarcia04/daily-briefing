@@ -33,6 +33,26 @@ test('always tags pass under the threshold, up to always_max', () => {
   assert.deepEqual(football.items.map((i) => [i.score, i.tags[0]]), [[8, undefined], [4, 'fichaje']]);
 });
 
+test('max_per_source: the next sources take the places, and tagged items count too', () => {
+  const limited = (name, max_per_source) => ({ ...profile, topics: { ...profile.topics, [name]: { ...profile.topics[name], max_per_source } } });
+  const ai = [
+    scored({ topic: 'ai', score: 9, sourceId: 'busy' }),
+    scored({ topic: 'ai', score: 8.5, sourceId: 'busy' }),
+    scored({ topic: 'ai', score: 7, sourceId: 'other' }),
+  ];
+  assert.deepEqual(selectSections(ai, [], limited('ai', 1), { aiUsed: true })[0].items.map((i) => i.score), [9, 7]);
+  assert.deepEqual(selectSections(ai, [], profile, { aiUsed: true })[0].items.map((i) => i.score), [9, 8.5]);
+
+  const football = [
+    scored({ topic: 'football', score: 5, tags: ['lesion'], sourceId: 'busy' }),
+    scored({ topic: 'football', score: 4, tags: ['lesion'], sourceId: 'busy' }), // over always_max: takes no place
+    scored({ topic: 'football', score: 9, sourceId: 'busy' }),
+    scored({ topic: 'football', score: 8, sourceId: 'busy' }),
+    scored({ topic: 'football', score: 7, sourceId: 'other' }),
+  ];
+  assert.deepEqual(selectSections(football, [], limited('football', 2), { aiUsed: true })[0].items.map((i) => i.score), [9, 7, 5]);
+});
+
 test('items the model skipped never pass', () => {
   const items = [scored({ topic: 'ai', score: 10, aiScore: null })];
   assert.deepEqual(selectSections(items, [], profile, { aiUsed: true }), []);

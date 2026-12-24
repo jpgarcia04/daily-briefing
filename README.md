@@ -195,6 +195,7 @@ Cada tema es una sección del mensaje, en el orden en que aparecen:
 | `interest` | lo que te interesa y lo que no, en lenguaje normal. Es lo que lee la IA | — |
 | `threshold` | nota mínima (1-10) para entrar | — |
 | `max_items` | máximo de noticias en la sección | — |
+| `max_per_source` | máximo de noticias de una misma fuente en la sección, en el noticiero | sin límite |
 | `detail` | qué va debajo del titular: `summary`, `reason` (una línea de por qué te importa) o `none` | `reason` |
 | `summary_words` | largo máximo del resumen, en palabras | 40 |
 | `read_article` | abrir la página del artículo si el feed trae poco texto (con Google News, la del medio que hay detrás del enlace) | `false` |

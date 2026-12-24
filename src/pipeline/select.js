@@ -23,7 +23,8 @@ const NO_AI_SKIP_THRESHOLD = 9; // topics this strict (politics) stay silent wit
  *
  * With AI: items whose final score reaches the topic threshold, best first, up to
  * max_items; plus up to always_max items tagged with one of always_tags
- * (e.g. confirmed Barça signings or injuries) even below the threshold.
+ * (e.g. confirmed Barça signings or injuries) even below the threshold. With
+ * max_per_source, no source takes more places than that in its section.
  * Without AI: the top items by objective signals, fewer of them.
  *
  * @param {Scored[]} scored
@@ -43,22 +44,20 @@ export function selectSections(scored, matches, profile, { aiUsed }) {
     const pool = scored.filter((s) => s.topic === name && !isExcluded(s, excluders));
     /** @type {Scored[]} */
     let items;
+    const take = taker(topic.max_per_source);
 
     if (aiUsed) {
       const ranked = [...pool].sort((a, b) => b.score - a.score);
-      const always = ranked
-        .filter((s) => s.aiScore != null && s.tags.some((t) => topic.always_tags.includes(t)))
-        .slice(0, topic.always_max);
-      const regular = ranked
-        .filter((s) => s.aiScore != null && s.score >= topic.threshold && !always.includes(s))
-        .slice(0, Math.max(0, topic.max_items - always.length));
+      const always = take(ranked.filter((s) => s.aiScore != null && s.tags.some((t) => topic.always_tags.includes(t))), topic.always_max);
+      const regular = take(
+        ranked.filter((s) => s.aiScore != null && s.score >= topic.threshold && !always.includes(s)),
+        topic.max_items - always.length,
+      );
       items = [...always, ...regular].sort((a, b) => b.score - a.score);
     } else if (topic.threshold >= NO_AI_SKIP_THRESHOLD) {
       items = [];
     } else {
-      items = [...pool]
-        .sort((a, b) => b.objective - a.objective)
-        .slice(0, Math.min(topic.max_items, NO_AI_MAX_ITEMS));
+      items = take([...pool].sort((a, b) => b.objective - a.objective), Math.min(topic.max_items, NO_AI_MAX_ITEMS));
     }
 
     const topicMatches = matches
@@ -70,6 +69,29 @@ export function selectSections(scored, matches, profile, { aiUsed }) {
     }
   }
   return sections;
+}
+
+/**
+ * Takes the first items of a ranked list, with at most `perSource` of each source counting
+ * all the lists it is given (a section fills from two).
+ * @param {number} [perSource]
+ */
+function taker(perSource = Infinity) {
+  /** @type {Map<string, number>} */
+  const taken = new Map();
+  /** @param {Scored[]} ranked @param {number} max */
+  return (ranked, max) => {
+    /** @type {Scored[]} */
+    const out = [];
+    for (const item of ranked) {
+      if (out.length >= max) break;
+      const n = taken.get(item.sourceId) ?? 0;
+      if (n >= perSource) continue;
+      taken.set(item.sourceId, n + 1);
+      out.push(item);
+    }
+    return out;
+  };
 }
 
 /** Results before upcoming matches. @param {Item} m */
