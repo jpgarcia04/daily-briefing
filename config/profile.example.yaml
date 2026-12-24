@@ -40,6 +40,7 @@ topics:                       # order here = order of sections in the message
     label: IA
     emoji: 🤖
     max_items: 3
+    max_per_source: 2         # so one busy source does not fill the section (leave out for no limit)
     threshold: 7
     detail: summary           # what it is, what changes and why it matters to me
     summary_words: 70
