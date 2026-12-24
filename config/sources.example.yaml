@@ -64,6 +64,41 @@ sources:
     topic: ai
     url: https://www.theverge.com/rss/ai-artificial-intelligence/index.xml
 
+  - id: ars-ai
+    name: Ars Technica
+    type: rss
+    topic: ai
+    url: https://arstechnica.com/ai/feed/
+
+  - id: github-blog-ai           # AI tools for developers, with tutorials
+    name: GitHub Blog
+    type: rss
+    topic: ai
+    url: https://github.blog/ai-and-ml/feed/
+
+  - id: genbeta                  # apps, tools and utilities, in Spanish
+    name: Genbeta
+    type: rss
+    topic: ai
+    url: https://www.genbeta.com/feedburner.xml
+
+  # Searches by subject, so the section does not depend on one company.
+  - id: gnews-ai-models
+    type: google_news
+    topic: ai
+    query: (OpenAI OR ChatGPT OR Gemini OR Mistral OR DeepSeek OR Qwen OR Copilot) (launches OR releases OR unveils)
+    lang: en
+    country: US
+    when: 1d
+
+  - id: gnews-ai-tools
+    type: google_news
+    topic: ai
+    query: ("AI tool" OR "AI app" OR "AI agent" OR "open source AI") (launches OR releases OR free)
+    lang: en
+    country: US
+    when: 1d
+
   # ---------- Dev ----------
   - id: simon-willison
     name: Simon Willison
