@@ -170,6 +170,7 @@ const Provider = z
     timeout_seconds: z.number().positive().default(120),
     max_tokens: z.number().int().positive().default(16384),
     reasoning_effort: z.enum(['none', 'minimal', 'low', 'medium', 'high']).optional(),
+    temperature: z.number().min(0).max(2).optional(), // 0.2 unless set (the daily ideas use more)
   })
   .strict();
 
@@ -194,8 +195,15 @@ const Learn = z
   .object({
     enabled: z.boolean().default(true),
     lang: z.string().regex(/^[a-z]{2,3}$/).default('es'), // Wikipedia edition the subjects come from
-    // Where the subjects come from: Wikipedia categories (featured and good articles of the Spanish
-    // edition by default; the "Category:" prefix is optional). Random articles if they give nothing.
+    // Where the subjects come from. ideas: each day the model proposes article titles in one of
+    // `fields` (in turn), and Wikipedia gives their text. categories: articles of `categories`.
+    // Either way, if nothing comes out: `categories`, and then random articles.
+    source: z.enum(['ideas', 'categories']).default('ideas'),
+    fields: z
+      .array(z.string().min(1))
+      .min(1)
+      .default(['física', 'química', 'biología', 'cuerpo humano', 'psicología y cerebro', 'matemáticas', 'astronomía', 'la Tierra y el clima', 'tecnología e ingeniería', 'informática', 'materiales y objetos cotidianos', 'comida y cocina', 'economía', 'lenguaje', 'animales y plantas']),
+    // Featured and good articles of the Spanish edition by default; the "Category:" prefix is optional.
     categories: z.array(z.string().min(1)).default(['Wikipedia:Artículos destacados', 'Wikipedia:Artículos buenos']),
     words: z.number().int().min(30).max(200).default(90), // length of the explanation
     avoid: z.array(z.string().min(1)).default([]), // subjects never to pick, in plain words
@@ -204,7 +212,7 @@ const Learn = z
       .string()
       .min(1)
       .default(
-        'Aprender algo nuevo: conceptos, fenómenos, inventos, objetos, seres vivos o cómo funcionan las cosas; lo que poca gente sabe y sirve para entender el mundo de hoy. Nada de historia: ni biografías, ni gobernantes, ni guerras, ni acontecimientos del pasado.',
+        'Aprender algo nuevo: conceptos, fenómenos y cómo funcionan las cosas; lo que poca gente sabe y cambia cómo ves algo cotidiano. Ejemplo perfecto: que el frío no existe, es solo falta de calor, y que por eso hay un límite (el cero absoluto, −273,15 °C) en el que las partículas casi dejan de moverse. Nada de historia: ni biografías, ni gobernantes, ni guerras, ni acontecimientos del pasado; tampoco obras concretas (libros, cómics, películas) ni lugares concretos.',
       ),
     // Articles left out before the model sees them, by their Wikipedia categories or short description
     // (part of the name is enough; accents and case ignored). The default drops biographies and history.

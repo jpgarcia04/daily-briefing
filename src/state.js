@@ -295,5 +295,5 @@ export async function saveState(path, state) {
  */
 export function recordLearned(state, fact, now) {
   if (!fact) return state;
-  return { ...state, learned: [...state.learned, { title: fact.article, category: fact.category, at: now.toISOString() }] };
+  return { ...state, learned: [...state.learned, { title: fact.article, category: fact.category, ...(fact.field ? { field: fact.field } : {}), at: now.toISOString() }] };
 }

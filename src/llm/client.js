@@ -92,7 +92,7 @@ export async function chatJson(provider, messages, { env = process.env, fetchImp
   const body = {
     model: provider.model,
     messages,
-    temperature: 0.2,
+    temperature: provider.temperature ?? 0.2,
     max_tokens: provider.max_tokens,
     response_format: { type: 'json_object' },
   };
