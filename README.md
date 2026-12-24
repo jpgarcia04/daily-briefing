@@ -41,9 +41,10 @@ tema, **escribe los resúmenes** con el texto completo del artículo cuando lo h
 ya te mandó.
 
 Al final, si lo activas, va **🧠 Aprende algo hoy**: un tema al azar contado por encima en unas 90 palabras,
-para descubrir algo nuevo cada día. El tema sale de un artículo de Wikipedia (destacados y buenos), no de la
-memoria del modelo, que tiende a repetir los mismos datos curiosos y a veces se los inventa: se descartan biografías e historia, la IA elige uno
-entre varios candidatos (si ninguno encaja, pide otros), cambiando de categoría respecto a los últimos días, y lo explica a tu nivel. Nunca
+para descubrir algo nuevo cada día. Cada día la IA propone diez temas de un campo distinto (física, química, cuerpo humano...)
+como títulos de Wikipedia; Wikipedia confirma cuáles existen y da su texto, y la explicación se escribe solo con
+ese texto, no con la memoria del modelo, que a veces se inventa cosas. Se descartan biografías e historia, la IA
+elige uno entre los candidatos (si ninguno encaja, pide otros) y lo explica a tu nivel. Nunca
 repite un artículo y lleva el enlace. Si le contestas, te cuenta más.
 
 Si la IA falla a esa hora, el noticiero sale igual con lo que ya se puntuó durante el día; si no hay nada,
@@ -223,10 +224,12 @@ Los avisos de cada hora se ajustan en `alerts`:
 |---|---|---|
 | `enabled` | sacar la sección | `true` |
 | `lang` | edición de Wikipedia de donde salen los temas | `es` |
-| `categories` | categorías de Wikipedia de donde se eligen | `Wikipedia:Artículos destacados`, `Wikipedia:Artículos buenos` |
+| `source` | `ideas`: la IA propone títulos de Wikipedia de uno de `fields`; `categories`: artículos de `categories` | `ideas` |
+| `fields` | campos que se van turnando con `ideas` | física, química, biología, cuerpo humano, psicología, matemáticas, astronomía... |
+| `categories` | categorías de Wikipedia de donde se eligen (y respaldo de `ideas`) | `Wikipedia:Artículos destacados`, `Wikipedia:Artículos buenos` |
 | `words` | largo de la explicación, en palabras | 90 |
 | `avoid` | temas que no quieres nunca, en palabras normales (p. ej. `política`) | `[]` |
-| `focus` | qué tipo de tema buscas, en una frase para la IA | conceptos, fenómenos, inventos, seres vivos o cómo funcionan las cosas; nada de historia ni biografías |
+| `focus` | qué tipo de tema buscas, en una frase para la IA; un ejemplo ayuda mucho | conceptos, fenómenos y cómo funcionan las cosas, con el ejemplo del cero absoluto; nada de historia, biografías, obras ni lugares concretos |
 | `skip` | artículos que se descartan antes de la IA si su título, sus categorías de Wikipedia o su descripción contienen alguna de estas palabras | biografías (`Nacidos en`, `Fallecidos en`), batallas, guerras, dinastías, gobernantes, `Historia de`... |
 
 Usa la cadena de modelos `chat` (o `write` si no hay). Lo que le dices de tus gustos en el chat también le llega.

@@ -57,6 +57,7 @@ const RECENT_CATEGORIES = 7;
  * @typedef {object} Learned One piece already sent.
  * @property {string} title Wikipedia article title.
  * @property {string} category
+ * @property {string} [field] Field the ideas were asked for.
  * @property {string} at ISO time
  */
 
@@ -67,6 +68,7 @@ const RECENT_CATEGORIES = 7;
  * @property {string} text
  * @property {string} category
  * @property {string} url
+ * @property {string} [field]
  */
 
 /** @param {string} lang */
@@ -169,28 +171,38 @@ async function randomTitles(config, { fetchImpl }) {
  */
 async function intros(titles, config, { fetchImpl }) {
   if (titles.length === 0) return [];
-  const data = await api(
-    config.lang,
-    {
-      prop: 'extracts|info|description|categories',
-      cllimit: 'max',
-      clshow: '!hidden',
-      exintro: '1',
-      explaintext: '1',
-      exlimit: String(titles.length),
-      inprop: 'url',
-      redirects: '1',
-      titles: titles.join('|'),
-    },
-    fetchImpl,
-  );
+  const params = {
+    prop: 'extracts|info|description|categories',
+    cllimit: 'max',
+    clshow: '!hidden',
+    exintro: '1',
+    explaintext: '1',
+    exlimit: String(titles.length),
+    inprop: 'url',
+    redirects: '1',
+    titles: titles.join('|'),
+  };
+  const data = await api(config.lang, params, fetchImpl);
+  // The categories of all the pages share one limit: the rest come in follow-up requests. Without
+  // them a biography can lose its "Nacidos en" category and pass the filter (it happened).
+  /** @type {Map<string, any>} */
+  const byTitle = new Map((data?.query?.pages ?? []).map((/** @type {any} */ p) => [String(p.title), p]));
+  let next = data?.continue;
+  for (let i = 0; next?.clcontinue && i < 5; i++) {
+    const more = await api(config.lang, { ...params, prop: 'categories', ...next }, fetchImpl);
+    for (const page of more?.query?.pages ?? []) {
+      const known = byTitle.get(String(page.title));
+      if (known && page.categories) known.categories = [...(known.categories ?? []), ...page.categories];
+    }
+    next = more?.continue;
+  }
   const skip = config.skip.map(fold);
   /** @param {any} p */
   const skipped = (p) => {
     const labels = [String(p.title), ...(p.categories ?? []).map((/** @type {any} */ c) => String(c.title)), String(p.description ?? '')].map(fold);
     return labels.some((label) => skip.some((word) => label.includes(word)));
   };
-  return (data?.query?.pages ?? [])
+  return [...byTitle.values()]
     .filter((/** @type {any} */ p) => !p.missing && typeof p.extract === 'string' && !skipped(p))
     .map((/** @type {any} */ p) => ({
       title: String(p.title),
@@ -199,6 +211,70 @@ async function intros(titles, config, { fetchImpl }) {
       ...(p.description ? { description: String(p.description) } : {}),
     }))
     .filter((/** @type {Article} */ a) => a.text.length >= MIN_TEXT);
+}
+
+/** Fields recently asked for ideas are not asked again for this many pieces. */
+const RECENT_FIELDS = 6;
+/** Titles already told, shown to the idea prompt so it does not propose them again. */
+const TOLD_IN_PROMPT = 80;
+
+/**
+ * A field for today's ideas, at random among those not used lately.
+ * @param {LearnConfig} config
+ * @param {Learned[]} history
+ * @param {() => number} random
+ */
+export function pickField(config, history, random) {
+  const recent = new Set(history.slice(-RECENT_FIELDS).map((h) => h.field));
+  const open = config.fields.filter((f) => !recent.has(f));
+  const from = open.length > 0 ? open : config.fields;
+  return from[randomIndex(random, from.length)];
+}
+
+/**
+ * @param {Profile} profile
+ * @param {LearnConfig} config
+ * @param {string} field
+ * @param {string[]} told
+ */
+export function ideasPrompt(profile, config, field, told) {
+  const who = profile.name || 'el usuario';
+  return `Cada día ${who} aprende algo nuevo con un tema corto. Lo que busca: ${config.focus.trim()}
+
+Propón 10 temas concretos del campo "${field}" que encajen con eso: ideas, fenómenos o hechos que sorprenden a quien no los conoce y que se pueden contar en un minuto. Variados entre sí y no los típicos de siempre.
+Cada tema tiene que ser el TÍTULO EXACTO de un artículo que exista en la Wikipedia en ${config.lang === 'es' ? 'español' : `el idioma "${config.lang}"`} (por ejemplo "Cero absoluto", "Efecto Mpemba", "Paradoja de Fermi").
+${config.avoid.length > 0 ? `Nunca temas de: ${config.avoid.join(', ')}.\n` : ''}${told.length > 0 ? `Ya salieron (no los repitas): ${told.join('; ')}\n` : ''}
+Responde SOLO con JSON con esta forma exacta:
+{"titles":["...","..."]}`;
+}
+
+const Ideas = z.object({ titles: z.array(z.string().trim().min(1).max(120)).min(1).max(20) });
+
+/**
+ * Article titles the model proposes for a field. Wikipedia then checks that each exists and
+ * gives its text: the piece is written from that text, not from the model's memory.
+ * @param {Profile} profile
+ * @param {LearnConfig} config
+ * @param {string} field
+ * @param {Learned[]} history
+ * @param {string[]} chain
+ * @param {LlmContext} ctx
+ * @param {string[]} errors
+ * @returns {Promise<string[]>}
+ */
+async function proposeTitles(profile, config, field, history, chain, ctx, errors) {
+  const told = history.slice(-TOLD_IN_PROMPT).map((h) => h.title);
+  const messages = /** @type {import('../llm/client.js').ChatMessage[]} */ ([{ role: 'user', content: ideasPrompt(profile, config, field, told) }]);
+  for (const name of chain) {
+    const provider = profile.llm.providers[name];
+    try {
+      const { data } = await chatJson({ ...provider, temperature: 0.9 }, messages, ctx);
+      return Ideas.parse(data).titles;
+    } catch (error) {
+      errors.push(`ideas ${name} (${provider.model}): ${errorMessage(error)}`);
+    }
+  }
+  return [];
 }
 
 /** Lowercase without accents, for matching. @param {string} text */
@@ -291,12 +367,21 @@ export async function dailyFact({ profile, history = [], preferences = [], ctx =
   const recent = [...new Set(history.slice(-RECENT_CATEGORIES).map((h) => h.category))];
   const system = learnSystemPrompt(profile, config, { recent, preferences });
   const chain = profile.llm.chat ?? profile.llm.write ?? profile.llm.briefing;
+  /** @type {string[]} Fields asked in this run, so a new round tries another. */
+  const asked = [];
 
   for (let round = 0; round < ROUNDS; round++) {
+    const field = config.source === 'ideas' ? pickField(config, [...history, ...asked.map((f) => ({ title: '', category: '', field: f, at: '' }))], random) : undefined;
     /** @type {Article[]} */
-    let articles;
+    let articles = [];
     try {
-      articles = await findCandidates(config, told, { fetchImpl: llmCtx.fetchImpl, random });
+      if (field) {
+        asked.push(field);
+        const titles = (await proposeTitles(profile, config, field, history, chain, llmCtx, result.errors)).filter((t) => !told.has(t));
+        articles = (await intros(titles.slice(0, SAMPLE), config, { fetchImpl: llmCtx.fetchImpl })).filter((a) => !told.has(a.title)).slice(0, CANDIDATES);
+      }
+      // Categories (and random articles) when there are no ideas or none exists in Wikipedia.
+      if (articles.length === 0) articles = await findCandidates(config, told, { fetchImpl: llmCtx.fetchImpl, random });
     } catch (error) {
       result.errors.push(`Wikipedia: ${errorMessage(error)}`);
       return result;
@@ -321,7 +406,7 @@ export async function dailyFact({ profile, history = [], preferences = [], ctx =
         const article = articles[reply.id];
         if (!article) throw new Error(`id ${reply.id} fuera de la lista`);
         const category = CATEGORIES.includes(reply.category.toLowerCase()) ? reply.category.toLowerCase() : 'otros';
-        result.fact = { article: article.title, headline: reply.headline, text: reply.text, category, url: article.url };
+        result.fact = { article: article.title, headline: reply.headline, text: reply.text, category, url: article.url, ...(field ? { field } : {}) };
         result.model = name;
         return result;
       } catch (error) {

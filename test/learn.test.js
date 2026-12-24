@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseProfile } from '../src/config.js';
-import { dailyFact, learnSystemPrompt, sample, CANDIDATES, ROUNDS } from '../src/pipeline/learn.js';
+import { dailyFact, learnSystemPrompt, sample, pickField, CANDIDATES, ROUNDS } from '../src/pipeline/learn.js';
 import { composeBriefing } from '../src/pipeline/compose.js';
 import { emptyState, prune, recordLearned } from '../src/state.js';
 import { rememberMessages } from '../src/chat.js';
@@ -19,7 +19,8 @@ llm:
     primary: { api: gemini, model: gemini-test }
     backup: { api: groq, model: groq-test }
 `;
-const profile = parseProfile(`${base}learn: { avoid: [política] }\n`);
+const profile = parseProfile(`${base}learn: { avoid: [política], source: categories }\n`);
+const ideasProfile = parseProfile(`${base}learn: { fields: [física, química] }\n`);
 const long = (t) => `${t}. ${'Texto largo y curioso del artículo. '.repeat(30)}`;
 
 /** Fake Wikipedia API + LLM. `members` per request of categorymembers, `random` titles, `extracts` by title. */
@@ -152,4 +153,56 @@ test('when nothing fits the model asks for others, with fresh candidates, a few 
   assert.equal(none.fact, null);
   assert.equal(never.calls.llm.length, ROUNDS);
   assert.match(none.errors.at(-1), /ningún candidato encajó/);
+});
+
+test('ideas: the model proposes titles in a field, Wikipedia checks them and gives the text', async () => {
+  const extracts = { 'Cero absoluto': long('Cero absoluto'), 'Efecto Mpemba': long('Efecto Mpemba') }; // the third does not exist
+  const { impl, calls } = fakeWorld({
+    extracts,
+    llm: (body) => (body.messages[0].role === 'user' ? { titles: ['Cero absoluto', 'Efecto Mpemba', 'Tema inventado'] } : { ...goodReply(), id: 1 }),
+  });
+  const history = [{ title: 'Pulpo', category: 'animales', field: 'física', at: NOW.toISOString() }];
+  const { fact } = await dailyFact({ profile: ideasProfile, history, ctx: { env, fetchImpl: impl, random: () => 0 } });
+
+  const ideas = calls.llm[0];
+  assert.match(ideas.messages[0].content, /campo "química"/); // física was used last time
+  assert.match(ideas.messages[0].content, /Ya salieron \(no los repitas\): Pulpo/);
+  assert.match(ideas.messages[0].content, /cero absoluto/);
+  assert.equal(ideas.temperature, 0.9);
+  assert.equal(calls.llm[1].temperature, 0.2);
+  assert.ok(!calls.wiki.some((u) => u.searchParams.get('list') === 'categorymembers')); // no categories needed
+  assert.equal(fact.article, 'Efecto Mpemba');
+  assert.equal(fact.field, 'química');
+  assert.equal(recordLearned(emptyState(), fact, NOW).learned[0].field, 'química');
+});
+
+test('ideas: none exists in Wikipedia, so the categories are used', async () => {
+  const { impl, calls } = fakeWorld({ extracts: { Pulpo: long('Pulpo') }, llm: (body) => (body.messages[0].role === 'user' ? { titles: ['No existe'] } : goodReply()) });
+  const { fact } = await dailyFact({ profile: ideasProfile, ctx: { env, fetchImpl: impl } });
+  assert.equal(fact.article, 'Pulpo');
+  assert.ok(calls.wiki.some((u) => u.searchParams.get('list') === 'categorymembers'));
+});
+
+test('biography categories that come in a follow-up request still count', async () => {
+  let n = 0;
+  const impl = async (url, init) => {
+    const u = new URL(String(url));
+    if (u.hostname.endsWith('wikipedia.org')) {
+      if (u.searchParams.get('list')) return Response.json({ query: { categorymembers: [{ title: 'Jinete' }, { title: 'Fotosíntesis' }] } });
+      if (u.searchParams.get('clcontinue')) return Response.json({ query: { pages: [{ title: 'Jinete', categories: [{ title: 'Categoría:Nacidos en Angol' }] }] } });
+      n++;
+      return Response.json({ continue: { clcontinue: '1|x', continue: '||' }, query: { pages: ['Jinete', 'Fotosíntesis'].map((title) => ({ title, extract: long(title), fullurl: 'https://es.wikipedia.org/wiki/x' })) } });
+    }
+    return Response.json({ choices: [{ message: { content: JSON.stringify(goodReply()) } }] });
+  };
+  const { fact } = await dailyFact({ profile, ctx: { env, fetchImpl: impl } });
+  assert.equal(n, 1);
+  assert.equal(fact.article, 'Fotosíntesis');
+});
+
+test('pickField skips the fields of the last pieces', () => {
+  const cfg = { ...ideasProfile.learn, fields: ['a', 'b', 'c'] };
+  const history = [{ field: 'a' }, { field: 'c' }].map((h) => ({ title: 't', category: 'x', at: '', ...h }));
+  assert.equal(pickField(cfg, history, () => 0.99), 'b');
+  assert.equal(pickField(cfg, [...history, { title: 't', category: 'x', at: '', field: 'b' }], () => 0), 'a'); // all used: any
 });
