@@ -42,9 +42,10 @@ ya te mandó.
 
 Al final, si lo activas, va **🧠 Aprende algo hoy**: un tema al azar contado por encima en unas 90 palabras,
 para descubrir algo nuevo cada día. Cada día la IA propone diez temas de un campo distinto (física, química, cuerpo humano...)
-como títulos de Wikipedia; Wikipedia confirma cuáles existen y da su texto, y la explicación se escribe solo con
-ese texto, no con la memoria del modelo, que a veces se inventa cosas. Se descartan biografías e historia, la IA
-elige uno entre los candidatos (si ninguno encaja, pide otros) y lo explica a tu nivel. Nunca
+como títulos de Wikipedia, y Wikipedia confirma cuáles existen. Se descartan biografías e historia, la IA elige
+uno (si ninguno encaja, pide otros) y lo escribe a partir del artículo completo: empieza por lo que choca con la
+intuición, explica el porqué con un ejemplo cotidiano y cierra con un dato. Explica con sus palabras, pero las
+cifras, fechas y nombres tienen que salir del artículo, porque de memoria a veces se los inventa. Nunca
 repite un artículo y lleva el enlace. Si le contestas, te cuenta más.
 
 Si la IA falla a esa hora, el noticiero sale igual con lo que ya se puntuó durante el día; si no hay nada,
