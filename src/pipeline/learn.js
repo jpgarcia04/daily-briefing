@@ -301,28 +301,24 @@ export async function findCandidates(config, told, ctx) {
 }
 
 /**
+ * First call: which of the candidates to tell today.
  * @param {Profile} profile
  * @param {LearnConfig} config
  * @param {{ recent: string[], preferences: string[] }} context
  */
 export function learnSystemPrompt(profile, config, { recent, preferences }) {
   const who = profile.name || 'el usuario';
-  return `Eres Alfred, el mayordomo que cada día le escribe a ${who} su noticiero. Al final añades "Aprende algo hoy": un par de minutos para descubrir un tema nuevo, contado por encima, que le pueda despertar la curiosidad. Si le interesa, ya te preguntará más.
+  return `Eres Alfred, el mayordomo que cada día le escribe a ${who} su noticiero. Al final añades "Aprende algo hoy": un minuto para descubrir algo nuevo que le haga decir "no tenía ni idea". Si le interesa, ya te preguntará más.
 ${profile.about ? `\nSobre ${who}: ${profile.about.trim()}\n` : ''}
 Lo que busca ${who}: ${config.focus.trim()}
 
-Recibes unos artículos de Wikipedia. Primero elige UNO:
-- Que encaje con lo que busca. Si ninguno encaja, no fuerces: responde solo {"id":-1} y te mando otros.
-- De los que encajan, el que tenga algo más sorprendente o curioso que contar a alguien que no sabe nada del tema.
+Recibes unos artículos de Wikipedia. Elige UNO:
+- Que encaje con lo que busca. Si ninguno encaja, no fuerces: responde {"id":-1} y te mando otros.
+- De los que encajan, el que tenga la idea más sorprendente o contraintuitiva, que se pueda explicar sin saber del tema.
 - Varía: en los últimos días ya salieron temas de ${recent.length > 0 ? recent.join(', ') : '(nada aún)'}. Prefiere una categoría distinta si hay alguna buena.
 ${config.avoid.length > 0 ? `- Nunca temas de: ${config.avoid.join(', ')}.\n` : ''}${preferences.length > 0 ? `- Lo que ${who} ha dicho de sus gustos (úsalo solo si viene al caso): ${preferences.join(' / ')}\n` : ''}
-Después escribe, en español de España:
-- headline: un titular corto y con gancho (máximo 10 palabras), que no sea solo el nombre del artículo.
-- text: unas ${config.words} palabras. Empieza por lo más llamativo y explica lo justo para entenderlo: qué es, por qué es curioso o importante, y algún dato concreto. Tono cercano y claro, como se lo contarías a un amigo; explica cualquier término técnico. Usa SOLO la información del artículo: no inventes nada ni lo completes con lo que sepas tú. Texto plano, sin HTML ni Markdown.
-- category: una de ${CATEGORIES.join(', ')}.
-
 Responde SOLO con JSON con esta forma exacta:
-{"id":0,"headline":"...","text":"...","category":"..."}`;
+{"id":0}`;
 }
 
 /** @param {Article[]} articles */
@@ -333,10 +329,75 @@ export function learnUserPrompt(articles) {
   ].join('\n');
 }
 
-const Reply = z.union([
-  z.object({ id: z.coerce.number().int().min(0), headline: z.string().trim().min(1).max(200), text: z.string().trim().min(40).max(1500), category: z.string().trim().max(40).default('otros') }),
-  z.object({ id: z.literal(-1).or(z.literal('-1')) }), // none fits
-]);
+/**
+ * Second call: the piece itself, from the whole article. The model explains in its own words
+ * and with its own comparisons, but every figure, date and name must come from the article.
+ * @param {Profile} profile
+ * @param {LearnConfig} config
+ */
+export function learnWritePrompt(profile, config) {
+  const who = profile.name || 'el usuario';
+  return `Eres Alfred y escribes "Aprende algo hoy" para ${who}: un tema contado en un minuto para que diga "no tenía ni idea" y, sobre todo, entienda el porqué.
+${profile.about ? `\nSobre ${who}: ${profile.about.trim()}\n` : ''}
+Lo que le encanta: ${config.focus.trim()}
+
+Recibes un artículo de Wikipedia. Escribe en español de España:
+
+text: unas ${config.words} palabras, en 4 a 6 frases, con esta estructura:
+1. Gancho: empieza por la idea que choca con la intuición, o por el error que casi todo el mundo comete ("Mucha gente cree que...", "Parece imposible, pero...", o una pregunta). PROHIBIDO empezar definiendo ("La X es...", "X es un...").
+2. El porqué, con palabras sencillas y una comparación o ejemplo de la vida diaria: algo que pueda imaginar o incluso probar él mismo.
+3. Cierre: un dato concreto o una consecuencia sorprendente; mejor si conecta con algo que conoce.
+Reglas:
+- Explica con tus palabras y usa las comparaciones que quieras, pero toda cifra, fecha, nombre o hecho concreto tiene que estar en el artículo. Si no está, no lo pongas.
+- Di el nombre del concepto en algún momento, para que pueda buscarlo.
+- Cifras con números (23, 99 %), no con letras.
+- Sin tecnicismos; si uno es imprescindible, explícalo en la misma frase.
+- Tono cercano, como se lo contarías a un amigo. Texto plano, sin HTML ni Markdown.
+
+headline: titular de como mucho 12 palabras que enganche, pero que NO exagere: no puede prometer más de lo que dicen los datos del texto (si algo pasa en el 50 % de los casos, no digas "casi siempre").
+
+category: una de ${CATEGORIES.join(', ')}.
+
+Ejemplo del estilo (otro tema; no lo copies):
+{"headline":"La Luna sí gira, pero nunca la vemos girar","text":"Mucha gente cree que vemos siempre la misma cara de la Luna porque no gira. Es al revés: sí gira, pero tarda lo mismo en dar una vuelta sobre sí misma que en darle la vuelta a la Tierra, unos 27 días. Haz la prueba: camina alrededor de una silla sin dejar de mirarla y al terminar tú también habrás girado una vuelta completa. No es casualidad: la gravedad de la Tierra la fue frenando hasta dejarla enganchada, lo que se llama acoplamiento de marea.","category":"espacio"}
+
+Responde SOLO con JSON con esta forma exacta:
+{"headline":"...","text":"...","category":"..."}`;
+}
+
+/** @param {Article} article */
+export function learnWriteUserPrompt(article) {
+  return JSON.stringify({ titulo: article.title, descripcion: article.description, texto: article.text });
+}
+
+/** Article text given to the writer: the whole article, cut here. */
+export const FULL_TEXT = 6000;
+
+/**
+ * The whole article as plain text (the intro if that fails).
+ * @param {Article} article
+ * @param {LearnConfig} config
+ * @param {{ fetchImpl?: typeof fetch }} ctx
+ * @returns {Promise<Article>}
+ */
+async function fullArticle(article, config, { fetchImpl }) {
+  try {
+    const data = await api(config.lang, { prop: 'extracts', explaintext: '1', exsectionformat: 'plain', redirects: '1', titles: article.title }, fetchImpl);
+    const text = String(data?.query?.pages?.[0]?.extract ?? '')
+      .replace(/\n{2,}/g, '\n')
+      .trim();
+    return text.length > article.text.length ? { ...article, text: text.slice(0, FULL_TEXT) } : article;
+  } catch {
+    return article;
+  }
+}
+
+const Choice = z.object({ id: z.coerce.number().int().min(-1) });
+const Piece = z.object({
+  headline: z.string().trim().min(1).max(200),
+  text: z.string().trim().min(40).max(1800),
+  category: z.string().trim().max(40).default('otros'),
+});
 
 /**
  * @typedef {object} LearnResult
@@ -396,22 +457,43 @@ export async function dailyFact({ profile, history = [], preferences = [], ctx =
       { role: 'user', content: learnUserPrompt(articles) },
     ]);
     let answered = false;
+    /** @type {Article | undefined} */
+    let chosen;
     for (const name of chain) {
       const provider = profile.llm.providers[name];
       try {
         const { data } = await chatJson(provider, messages, llmCtx);
-        const reply = Reply.parse(data);
+        const { id } = Choice.parse(data);
         answered = true;
-        if (!('headline' in reply)) break; // none fits: next round
-        const article = articles[reply.id];
-        if (!article) throw new Error(`id ${reply.id} fuera de la lista`);
-        const category = CATEGORIES.includes(reply.category.toLowerCase()) ? reply.category.toLowerCase() : 'otros';
-        result.fact = { article: article.title, headline: reply.headline, text: reply.text, category, url: article.url, ...(field ? { field } : {}) };
-        result.model = name;
-        return result;
+        if (id === -1) break; // none fits: next round
+        chosen = articles[id];
+        if (!chosen) throw new Error(`id ${id} fuera de la lista`);
+        break;
       } catch (error) {
+        answered = false;
         result.errors.push(`${name} (${provider.model}): ${errorMessage(error)}`);
       }
+    }
+    if (chosen) {
+      const article = await fullArticle(chosen, config, { fetchImpl: llmCtx.fetchImpl });
+      const writing = /** @type {import('../llm/client.js').ChatMessage[]} */ ([
+        { role: 'system', content: learnWritePrompt(profile, config) },
+        { role: 'user', content: learnWriteUserPrompt(article) },
+      ]);
+      for (const name of chain) {
+        const provider = profile.llm.providers[name];
+        try {
+          const { data } = await chatJson(provider, writing, llmCtx);
+          const piece = Piece.parse(data);
+          const category = CATEGORIES.includes(piece.category.toLowerCase()) ? piece.category.toLowerCase() : 'otros';
+          result.fact = { article: chosen.title, headline: piece.headline, text: piece.text, category, url: chosen.url, ...(field ? { field } : {}) };
+          result.model = name;
+          return result;
+        } catch (error) {
+          result.errors.push(`redacción ${name} (${provider.model}): ${errorMessage(error)}`);
+        }
+      }
+      return result; // chosen but nobody could write it
     }
     if (!answered) return result; // every model failed: another round would too
   }

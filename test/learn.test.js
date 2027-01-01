@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseProfile } from '../src/config.js';
-import { dailyFact, learnSystemPrompt, sample, pickField, CANDIDATES, ROUNDS } from '../src/pipeline/learn.js';
+import { dailyFact, learnSystemPrompt, learnWritePrompt, sample, pickField, CANDIDATES, ROUNDS } from '../src/pipeline/learn.js';
 import { composeBriefing } from '../src/pipeline/compose.js';
 import { emptyState, prune, recordLearned } from '../src/state.js';
 import { rememberMessages } from '../src/chat.js';
@@ -92,8 +92,13 @@ test('an empty spot in the category falls back to its start, then to long random
 test('a failing model goes to the next one; total failure leaves no fact and never throws', async () => {
   const flaky = fakeWorld({ llm: (_, n) => (n === 1 ? new Response('{}', { status: 400 }) : goodReply()) });
   const ok = await dailyFact({ profile, ctx: { env, fetchImpl: flaky.impl } });
-  assert.equal(ok.model, 'backup');
+  assert.equal(ok.model, 'primary'); // backup chose, primary wrote
   assert.equal(ok.errors.length, 1);
+
+  const writerDown = fakeWorld({ llm: (body) => (body.messages[0].content.includes('Elige UNO') ? { id: 0 } : new Response('{}', { status: 400 })) });
+  const unwritten = await dailyFact({ profile, ctx: { env, fetchImpl: writerDown.impl } });
+  assert.equal(unwritten.fact, null);
+  assert.match(unwritten.errors[0], /^redacción primary/);
 
   const broken = fakeWorld({ llm: () => ({ nothing: true }) });
   const bad = await dailyFact({ profile, ctx: { env, fetchImpl: broken.impl } });
@@ -105,8 +110,13 @@ test('a failing model goes to the next one; total failure leaves no fact and nev
   assert.match(down.errors[0], /^Wikipedia: HTTP 500/);
 });
 
-test('unknown categories become "otros"; prompt shows the configured length', () => {
-  assert.match(learnSystemPrompt(profile, profile.learn, { recent: [], preferences: [] }), /unas 90 palabras/);
+test('the writing prompt asks for a hook, the why with an example, and no overpromising headline', () => {
+  const prompt = learnWritePrompt(profile, profile.learn);
+  assert.match(prompt, /unas 90 palabras/);
+  assert.match(prompt, /PROHIBIDO empezar definiendo/);
+  assert.match(prompt, /toda cifra, fecha, nombre o hecho concreto tiene que estar en el artículo/);
+  assert.match(prompt, /NO exagere/);
+  assert.doesNotMatch(learnSystemPrompt(profile, profile.learn, { recent: [], preferences: [] }), /headline/);
   assert.equal(sample([1, 2, 3, 4, 5, 6, 7, 8], CANDIDATES, Math.random).length, CANDIDATES);
 });
 
@@ -144,7 +154,8 @@ test('biographies and history are left out before the model sees them', async ()
 
 test('when nothing fits the model asks for others, with fresh candidates, a few times at most', async () => {
   const pages = [['Uno'], ['Dos'], ['Tres'], ['Cuatro']];
-  const world = fakeWorld({ members: pages, llm: (_, n) => (n === 2 ? goodReply() : { id: -1 }) });
+  let choices = 0;
+  const world = fakeWorld({ members: pages, llm: (body) => (!body.messages[0].content.includes('Elige UNO') ? goodReply() : ++choices === 2 ? { id: 0 } : { id: -1 }) });
   const second = await dailyFact({ profile, ctx: { env, fetchImpl: world.impl } });
   assert.equal(second.fact.article, 'Dos');
 
@@ -196,7 +207,7 @@ test('biography categories that come in a follow-up request still count', async 
     return Response.json({ choices: [{ message: { content: JSON.stringify(goodReply()) } }] });
   };
   const { fact } = await dailyFact({ profile, ctx: { env, fetchImpl: impl } });
-  assert.equal(n, 1);
+  assert.equal(n, 2); // the batch, then the whole chosen article
   assert.equal(fact.article, 'Fotosíntesis');
 });
 
@@ -205,4 +216,22 @@ test('pickField skips the fields of the last pieces', () => {
   const history = [{ field: 'a' }, { field: 'c' }].map((h) => ({ title: 't', category: 'x', at: '', ...h }));
   assert.equal(pickField(cfg, history, () => 0.99), 'b');
   assert.equal(pickField(cfg, [...history, { title: 't', category: 'x', at: '', field: 'b' }], () => 0), 'a'); // all used: any
+});
+
+test('the chosen article is written from its whole text, not only the intro', async () => {
+  const full = `${long('Efecto Mpemba')} Sección entera con el porqué y los experimentos.`;
+  const impl = async (url, init) => {
+    const u = new URL(String(url));
+    if (u.hostname.endsWith('wikipedia.org')) {
+      if (u.searchParams.get('list')) return Response.json({ query: { categorymembers: [{ title: 'Efecto Mpemba' }] } });
+      const intro = u.searchParams.get('exintro') === '1';
+      return Response.json({ query: { pages: [{ title: 'Efecto Mpemba', extract: intro ? long('Efecto Mpemba') : full, fullurl: 'https://es.wikipedia.org/wiki/Efecto_Mpemba' }] } });
+    }
+    const body = JSON.parse(init.body);
+    if (body.messages[0].content.includes('Elige UNO')) return Response.json({ choices: [{ message: { content: '{"id":0}' } }] });
+    assert.match(body.messages[1].content, /el porqué y los experimentos/);
+    return Response.json({ choices: [{ message: { content: JSON.stringify(goodReply()) } }] });
+  };
+  const { fact } = await dailyFact({ profile, ctx: { env, fetchImpl: impl } });
+  assert.equal(fact.article, 'Efecto Mpemba');
 });
